@@ -24,6 +24,8 @@ import java.util.concurrent.TimeUnit
 class DublajEngine(
     private val apiKey: String,
     private val model: String,
+    /** Ekran göstergesi için oturum durumu. */
+    private val onState: (Boolean) -> Unit = {},
 ) {
     companion object {
         private const val TAG = "DublajTV"
@@ -51,10 +53,12 @@ class DublajEngine(
     private val trackLock = Any()
 
     fun connect() {
+        Log.i(TAG, "connect: socket=${socket != null} key=${apiKey.isNotEmpty()} model=$model")
         if (socket != null || apiKey.isBlank()) return
         val request = Request.Builder().url(WS_URL).header("x-goog-api-key", apiKey).build()
         socket = client.newWebSocket(request, object : WebSocketListener() {
             override fun onOpen(webSocket: WebSocket, response: Response) {
+                Log.i(TAG, "WebSocket açıldı")
                 val setup = JSONObject()
                     .put("setup", JSONObject()
                         .put("model", "models/$model")
@@ -66,16 +70,27 @@ class DublajEngine(
                 webSocket.send(setup.toString())
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
+            override fun onMessage(webSocket: WebSocket, text: String) {
+                Log.i(TAG, "gelen metin: " + text.take(160))
+                handle(text)
+            }
+
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
+                val text = bytes.utf8()
+                Log.i(TAG, "gelen ikili: " + text.take(160))
+                handle(text)
+            }
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "Gemini bağlantısı koptu: ${t.message}")
                 ready = false
+                onState(false)
                 socket = null
             }
 
             override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
                 ready = false
+                onState(false)
                 socket = null
             }
         })
@@ -89,6 +104,7 @@ class DublajEngine(
         }
         if (obj.has("setupComplete")) {
             ready = true
+            onState(true)
             Log.i(TAG, "Gemini oturumu hazır")
             return
         }
@@ -160,6 +176,7 @@ class DublajEngine(
 
     fun release() {
         ready = false
+        onState(false)
         socket?.close(1000, "bye")
         socket = null
         synchronized(trackLock) {

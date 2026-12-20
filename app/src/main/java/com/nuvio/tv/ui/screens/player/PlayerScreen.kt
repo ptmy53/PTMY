@@ -1530,6 +1530,20 @@ fun PlayerScreen(
                 .then(playerControlsDim)
         )
 
+        // Canlı dublaj açıkken sol altta şeffaf "D" göstergesi.
+        val dublajActive by com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.active.collectAsState()
+        if (dublajActive) {
+            androidx.compose.material3.Text(
+                text = "D",
+                color = Color.White.copy(alpha = 0.35f),
+                fontSize = 20.sp,
+                modifier = Modifier
+                    .align(Alignment.BottomStart)
+                    .padding(start = 28.dp, bottom = if (uiState.showControls) 122.dp else 30.dp)
+                    .zIndex(2.1f)
+            )
+        }
+
         val showClockOverlay = uiState.showControls &&
             uiState.osdClockEnabled &&
             uiState.error == null &&
@@ -2569,6 +2583,12 @@ private fun SubtitleLiftEffect(
     val latestOnSubtitleLiftChanged by rememberUpdatedState(onSubtitleLiftChanged)
     val subtitleCueState by viewModel.controller.subtitleCueTracker.state.collectAsState()
     val prescannedSubtitleTexts by viewModel.controller.subtitleCueTracker.prescannedTexts.collectAsState()
+    // Dublaj TTS: ekranda görünen altyazı metnini seslendir.
+    LaunchedEffect(subtitleCueState.version) {
+        if (subtitleCueState.visible) {
+            com.nuvio.tv.ui.screens.player.dublaj.DublajTts.onText(subtitleCueState.text)
+        }
+    }
     val styledSubtitleTypeface = rememberSubtitleTypeface(renderedSubtitleStyle.fontId)
     val measuredSubtitleTextMetrics = remember(
         subtitleTextMetrics,

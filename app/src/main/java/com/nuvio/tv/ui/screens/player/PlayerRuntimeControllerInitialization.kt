@@ -996,7 +996,10 @@ internal fun PlayerRuntimeController.initializePlayer(
                     applyCenterMixLevel(_uiState.value.centerMixLevelDb)
                     updateAudioControlAvailability()
                 },
-                onCuesShown = subtitleCueTracker::update,
+                onCuesShown = { cues ->
+                    subtitleCueTracker.update(cues)
+                    com.nuvio.tv.ui.screens.player.dublaj.DublajTts.onCues(cues)
+                },
                 presentCues = { cues -> presentExoCues(cues) }
             ).setExtensionRendererMode(effectiveDecoderPriority)
                 .setEnableDecoderFallback(true)

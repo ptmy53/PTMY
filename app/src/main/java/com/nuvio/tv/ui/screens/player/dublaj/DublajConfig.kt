@@ -21,6 +21,13 @@ object DublajConfig {
     const val KEY_ENABLED = "enabled"
     const val KEY_MODEL = "model"
     const val DEFAULT_MODEL = "gemini-4-live-translate"
+    const val KEY_MODE = "mode"
+    /** Canlı ses çevirisi (konuşulan yayın sesi). */
+    const val MODE_LIVE = "live"
+    /** Altyazı seslendirme: cihazın TTS motoru (anında, kotasız). */
+    const val MODE_TTS = "tts"
+    /** Altyazı seslendirme: Gemini TTS (daha doğal ses, kotaya tabi). */
+    const val MODE_TTS_GEMINI = "tts-gemini"
 
     fun prefs(context: Context): SharedPreferences =
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -33,4 +40,7 @@ object DublajConfig {
 
     fun model(context: Context): String =
         prefs(context).getString(KEY_MODEL, DEFAULT_MODEL) ?: DEFAULT_MODEL
+
+    fun mode(context: Context): String =
+        prefs(context).getString(KEY_MODE, MODE_LIVE) ?: MODE_LIVE
 }

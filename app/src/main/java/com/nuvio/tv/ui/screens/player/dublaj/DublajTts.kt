@@ -108,7 +108,6 @@ object DublajTts {
         if (!DublajConfig.enabled(ctx)) return
         val mode = DublajConfig.mode(ctx)
         if (mode != DublajConfig.MODE_TTS && mode != DublajConfig.MODE_TTS_GEMINI) return
-        Log.i(TAG, "TTS cue ($mode): " + text.take(60))
         lastText = text
         if (mode == DublajConfig.MODE_TTS && androidReady) {
             speakDevice(text)

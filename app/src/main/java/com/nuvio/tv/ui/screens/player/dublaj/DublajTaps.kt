@@ -74,7 +74,6 @@ object DublajTaps {
         DublajTts.init(context)
         val enabled = DublajConfig.enabled(context)
         val mode = DublajConfig.mode(context)
-        android.util.Log.i("DublajTV", "wrap enabled=$enabled mode=$mode key=${DublajConfig.apiKey(context).isNotEmpty()}")
         // TTS modunda canlı ses yakalama kullanılmaz; altyazı olayları DublajTts'e gider.
         if (!enabled || mode != DublajConfig.MODE_LIVE) return sink
         val app = context.applicationContext

@@ -70,16 +70,9 @@ class DublajEngine(
                 webSocket.send(setup.toString())
             }
 
-            override fun onMessage(webSocket: WebSocket, text: String) {
-                Log.i(TAG, "gelen metin: " + text.take(160))
-                handle(text)
-            }
+            override fun onMessage(webSocket: WebSocket, text: String) = handle(text)
 
-            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) {
-                val text = bytes.utf8()
-                Log.i(TAG, "gelen ikili: " + text.take(160))
-                handle(text)
-            }
+            override fun onMessage(webSocket: WebSocket, bytes: okio.ByteString) = handle(bytes.utf8())
 
             override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
                 Log.w(TAG, "Gemini bağlantısı koptu: ${t.message}")

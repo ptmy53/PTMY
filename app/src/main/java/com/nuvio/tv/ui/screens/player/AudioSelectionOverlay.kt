@@ -82,8 +82,16 @@ internal fun AudioSelectionOverlay(
     nightMode: NightMode,
     isNightModeAvailable: Boolean,
     persistAmplification: Boolean,
+    dublajMode: String,
+    dublajDelayMs: Int,
+    dublajVolume: Int,
+    dublajOriginalVolume: Int,
     onTrackSelected: (Int) -> Unit,
     onAudioDelayChange: (Int) -> Unit,
+    onDublajModeChange: (String) -> Unit,
+    onDublajDelayChange: (Int) -> Unit,
+    onDublajVolumeChange: (Int) -> Unit,
+    onDublajOriginalVolumeChange: (Int) -> Unit,
     onAmplificationChange: (Int) -> Unit,
     onCenterMixLevelChange: (Int) -> Unit,
     onNightModeChange: (NightMode) -> Unit,
@@ -100,6 +108,14 @@ internal fun AudioSelectionOverlay(
     val centerPlusFocusRequester = remember { FocusRequester() }
     val nightModeFocusRequester = remember { FocusRequester() }
     val persistFocusRequester = remember { FocusRequester() }
+    val dublajModeMinusFocusRequester = remember { FocusRequester() }
+    val dublajModePlusFocusRequester = remember { FocusRequester() }
+    val dublajDelayMinusFocusRequester = remember { FocusRequester() }
+    val dublajDelayPlusFocusRequester = remember { FocusRequester() }
+    val dublajVolumeMinusFocusRequester = remember { FocusRequester() }
+    val dublajVolumePlusFocusRequester = remember { FocusRequester() }
+    val dublajOriginalMinusFocusRequester = remember { FocusRequester() }
+    val dublajOriginalPlusFocusRequester = remember { FocusRequester() }
     val listState = rememberLazyListState()
     val currentDelayMs = audioDelayMs.coerceIn(AUDIO_DELAY_MIN_MS, AUDIO_DELAY_MAX_MS)
     val canDecreaseDelay = currentDelayMs > AUDIO_DELAY_MIN_MS
@@ -232,6 +248,22 @@ internal fun AudioSelectionOverlay(
                         nightModeFocusRequester = nightModeFocusRequester,
                         persistFocusRequester = persistFocusRequester,
                         leftFocusRequester = tracksFocusRequester,
+                        dublajMode = dublajMode,
+                        dublajDelayMs = dublajDelayMs,
+                        dublajVolume = dublajVolume,
+                        dublajOriginalVolume = dublajOriginalVolume,
+                        dublajModeMinusFocusRequester = dublajModeMinusFocusRequester,
+                        dublajModePlusFocusRequester = dublajModePlusFocusRequester,
+                        dublajDelayMinusFocusRequester = dublajDelayMinusFocusRequester,
+                        dublajDelayPlusFocusRequester = dublajDelayPlusFocusRequester,
+                        dublajVolumeMinusFocusRequester = dublajVolumeMinusFocusRequester,
+                        dublajVolumePlusFocusRequester = dublajVolumePlusFocusRequester,
+                        dublajOriginalMinusFocusRequester = dublajOriginalMinusFocusRequester,
+                        dublajOriginalPlusFocusRequester = dublajOriginalPlusFocusRequester,
+                        onDublajModeChange = onDublajModeChange,
+                        onDublajDelayChange = onDublajDelayChange,
+                        onDublajVolumeChange = onDublajVolumeChange,
+                        onDublajOriginalVolumeChange = onDublajOriginalVolumeChange,
                         onAudioDelayChange = onAudioDelayChange,
                         onAmplificationChange = { nextDb, focusTarget ->
                             pendingControlFocusTarget = focusTarget
@@ -414,7 +446,23 @@ private fun AudioControlsContent(
     nightModeFocusRequester: FocusRequester,
     persistFocusRequester: FocusRequester,
     leftFocusRequester: FocusRequester,
+    dublajMode: String,
+    dublajDelayMs: Int,
+    dublajVolume: Int,
+    dublajOriginalVolume: Int,
+    dublajModeMinusFocusRequester: FocusRequester,
+    dublajModePlusFocusRequester: FocusRequester,
+    dublajDelayMinusFocusRequester: FocusRequester,
+    dublajDelayPlusFocusRequester: FocusRequester,
+    dublajVolumeMinusFocusRequester: FocusRequester,
+    dublajVolumePlusFocusRequester: FocusRequester,
+    dublajOriginalMinusFocusRequester: FocusRequester,
+    dublajOriginalPlusFocusRequester: FocusRequester,
     onAudioDelayChange: (Int) -> Unit,
+    onDublajModeChange: (String) -> Unit,
+    onDublajDelayChange: (Int) -> Unit,
+    onDublajVolumeChange: (Int) -> Unit,
+    onDublajOriginalVolumeChange: (Int) -> Unit,
     onAmplificationChange: (Int, AudioControlFocusTarget) -> Unit,
     onCenterMixLevelChange: (Int) -> Unit,
     onNightModeChange: (NightMode) -> Unit,
@@ -683,6 +731,7 @@ private fun AudioControlsContent(
                     .focusProperties {
                         start = persistLeftFocusRequester
                         up = if (isNightModeAvailable) nightModeFocusRequester else persistUpFocusRequester
+                        down = dublajModeMinusFocusRequester
                     },
                 colors = CardDefaults.colors(
                     containerColor = if (persistAmplification) NuvioTheme.colors.Secondary else Color.Transparent,
@@ -712,8 +761,85 @@ private fun AudioControlsContent(
                     modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
                 )
             }
+
+            // ---- Dublaj ayarları ----
+            AdjustmentSection(
+                title = "Dublaj modu",
+                valueText = dublajModeLabel(dublajMode),
+                helperText = "Canlı: yayın sesini çevirir. TTS: altyazıyı seslendirir.",
+                canDecrease = true,
+                canIncrease = true,
+                minusFocusRequester = dublajModeMinusFocusRequester,
+                plusFocusRequester = dublajModePlusFocusRequester,
+                minusLeftFocusRequester = leftFocusRequester,
+                plusLeftFocusRequester = leftFocusRequester,
+                upFocusRequester = persistFocusRequester,
+                downFocusRequester = dublajDelayMinusFocusRequester,
+                onDecrease = { onDublajModeChange(cycleDublajMode(dublajMode, -1)) },
+                onIncrease = { onDublajModeChange(cycleDublajMode(dublajMode, 1)) }
+            )
+
+            AdjustmentSection(
+                title = "Dublaj gecikmesi",
+                valueText = "$dublajDelayMs ms",
+                helperText = "Dublaj sesini geciktirir (0-3000 ms).",
+                canDecrease = dublajDelayMs > 0,
+                canIncrease = dublajDelayMs < 3000,
+                minusFocusRequester = dublajDelayMinusFocusRequester,
+                plusFocusRequester = dublajDelayPlusFocusRequester,
+                minusLeftFocusRequester = leftFocusRequester,
+                plusLeftFocusRequester = leftFocusRequester,
+                upFocusRequester = dublajModeMinusFocusRequester,
+                downFocusRequester = dublajVolumeMinusFocusRequester,
+                onDecrease = { onDublajDelayChange((dublajDelayMs - 100).coerceAtLeast(0)) },
+                onIncrease = { onDublajDelayChange((dublajDelayMs + 100).coerceAtMost(3000)) }
+            )
+
+            AdjustmentSection(
+                title = "Dublaj sesi",
+                valueText = "%$dublajVolume",
+                helperText = "Türkçe dublajın ses seviyesi.",
+                canDecrease = dublajVolume > 0,
+                canIncrease = dublajVolume < 100,
+                minusFocusRequester = dublajVolumeMinusFocusRequester,
+                plusFocusRequester = dublajVolumePlusFocusRequester,
+                minusLeftFocusRequester = leftFocusRequester,
+                plusLeftFocusRequester = leftFocusRequester,
+                upFocusRequester = dublajDelayMinusFocusRequester,
+                downFocusRequester = dublajOriginalMinusFocusRequester,
+                onDecrease = { onDublajVolumeChange((dublajVolume - 5).coerceAtLeast(0)) },
+                onIncrease = { onDublajVolumeChange((dublajVolume + 5).coerceAtMost(100)) }
+            )
+
+            AdjustmentSection(
+                title = "Orijinal ses",
+                valueText = "%$dublajOriginalVolume",
+                helperText = "Yayının kendi ses seviyesi (dublaj konuşurken kısılır).",
+                canDecrease = dublajOriginalVolume > 0,
+                canIncrease = dublajOriginalVolume < 100,
+                minusFocusRequester = dublajOriginalMinusFocusRequester,
+                plusFocusRequester = dublajOriginalPlusFocusRequester,
+                minusLeftFocusRequester = leftFocusRequester,
+                plusLeftFocusRequester = leftFocusRequester,
+                upFocusRequester = dublajVolumeMinusFocusRequester,
+                downFocusRequester = null,
+                onDecrease = { onDublajOriginalVolumeChange((dublajOriginalVolume - 5).coerceAtLeast(0)) },
+                onIncrease = { onDublajOriginalVolumeChange((dublajOriginalVolume + 5).coerceAtMost(100)) }
+            )
         }
     }
+}
+
+private fun dublajModeLabel(mode: String): String = when (mode) {
+    com.nuvio.tv.ui.screens.player.dublaj.DublajConfig.MODE_TTS -> "Altyazı TTS"
+    com.nuvio.tv.ui.screens.player.dublaj.DublajConfig.MODE_TTS_GEMINI -> "Altyazı Gemini"
+    else -> "Canlı dublaj"
+}
+
+private fun cycleDublajMode(current: String, step: Int): String {
+    val modes = com.nuvio.tv.ui.screens.player.dublaj.DublajConfig.MODES
+    val index = modes.indexOf(current).coerceAtLeast(0)
+    return modes[(index + step + modes.size) % modes.size]
 }
 
 @Composable

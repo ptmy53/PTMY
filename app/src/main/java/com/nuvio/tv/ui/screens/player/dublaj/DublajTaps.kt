@@ -21,6 +21,55 @@ object DublajTaps {
     @Volatile
     private var engine: DublajEngine? = null
 
+    /** Oynatıcının ses gecikmesi ayarı (mikrosaniye); dublaj sesini de kaydırır. */
+    @Volatile
+    private var audioDelayUsProvider: () -> Long = { 0L }
+
+    fun setAudioDelayProvider(provider: () -> Long) {
+        audioDelayUsProvider = provider
+    }
+
+    fun audioDelayMs(): Long = audioDelayUsProvider() / 1000L
+
+    // ---- Çalışma anında ayarlar (ses menüsünden değiştirilebilir) ----
+    @Volatile var mode: String = DublajConfig.MODE_LIVE
+    @Volatile var dubDelayMs: Int = 0
+    @Volatile var dubVolume: Int = 85
+    @Volatile var originalVolume: Int = 100
+
+    private var lastSink: AudioSink? = null
+
+    fun loadSettings(context: Context) {
+        mode = DublajConfig.mode(context)
+        dubDelayMs = DublajConfig.dubDelayMs(context)
+        dubVolume = DublajConfig.dubVolume(context)
+        originalVolume = DublajConfig.originalVolume(context)
+        engine?.setVolume(dubVolume)
+        lastSink?.setVolume(originalVolume / 100f)
+    }
+
+    fun updateMode(context: Context, value: String) {
+        mode = value
+        DublajConfig.save(context, DublajConfig.KEY_MODE, value)
+    }
+
+    fun updateDubDelayMs(context: Context, value: Int) {
+        dubDelayMs = value.coerceIn(0, 3000)
+        DublajConfig.save(context, DublajConfig.KEY_DUB_DELAY_MS, dubDelayMs)
+    }
+
+    fun updateDubVolume(context: Context, value: Int) {
+        dubVolume = value.coerceIn(0, 100)
+        DublajConfig.save(context, DublajConfig.KEY_DUB_VOLUME, dubVolume)
+        engine?.setVolume(dubVolume)
+    }
+
+    fun updateOriginalVolume(context: Context, value: Int) {
+        originalVolume = value.coerceIn(0, 100)
+        DublajConfig.save(context, DublajConfig.KEY_ORIGINAL_VOLUME, originalVolume)
+        lastSink?.setVolume(originalVolume / 100f)
+    }
+
     fun wrap(context: Context, sink: AudioSink): AudioSink {
         DublajTts.init(context)
         val enabled = DublajConfig.enabled(context)
@@ -29,6 +78,8 @@ object DublajTaps {
         // TTS modunda canlı ses yakalama kullanılmaz; altyazı olayları DublajTts'e gider.
         if (!enabled || mode != DublajConfig.MODE_LIVE) return sink
         val app = context.applicationContext
+        loadSettings(app)
+        lastSink = sink
         val current = engine ?: DublajEngine(DublajConfig.apiKey(app), DublajConfig.model(app)) { active.value = it }
             .also {
                 engine = it
@@ -61,10 +112,36 @@ object DublajTaps {
             val speaking = SystemClock.uptimeMillis() - engine.lastAudioAtMs < SPEAK_WINDOW_MS
             if (speaking != ducked) {
                 ducked = speaking
-                setOriginalVolume(if (speaking) DUCK_VOLUME else 1f)
+                val base = DublajTaps.originalVolume / 100f
+                setOriginalVolume(if (speaking) base * DUCK_VOLUME else base)
             }
             val pcm = resampler.process(mono, frames, sampleRate)
-            if (pcm.isNotEmpty()) engine.sendPcm(pcm)
+            if (pcm.isEmpty()) return
+            // Ses gecikmesi ayarı: gelen PCM'i tamponlayıp gecikmeli gönder (16 kHz).
+            val delaySamples = ((DublajTaps.audioDelayMs() + DublajTaps.dubDelayMs).coerceIn(0, 6000) * 16).toInt()
+            if (delaySamples <= 0) {
+                bufferLen = 0
+                engine.sendPcm(pcm)
+            } else {
+                push(pcm)
+                while (bufferLen - delaySamples >= 320) {
+                    val chunk = buffer.copyOfRange(0, 320)
+                    System.arraycopy(buffer, 320, buffer, 0, bufferLen - 320)
+                    bufferLen -= 320
+                    engine.sendPcm(chunk)
+                }
+            }
+        }
+
+        private var buffer = ShortArray(16 * 3000)
+        private var bufferLen = 0
+
+        private fun push(pcm: ShortArray) {
+            if (bufferLen + pcm.size > buffer.size) {
+                buffer = buffer.copyOf(buffer.size * 2)
+            }
+            System.arraycopy(pcm, 0, buffer, bufferLen, pcm.size)
+            bufferLen += pcm.size
         }
     }
 }

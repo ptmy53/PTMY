@@ -43,4 +43,22 @@ object DublajConfig {
 
     fun mode(context: Context): String =
         prefs(context).getString(KEY_MODE, MODE_LIVE) ?: MODE_LIVE
+
+    const val KEY_DUB_DELAY_MS = "dub_delay_ms"
+    const val KEY_DUB_VOLUME = "dub_volume"
+    const val KEY_ORIGINAL_VOLUME = "original_volume"
+
+    fun dubDelayMs(context: Context): Int = prefs(context).getInt(KEY_DUB_DELAY_MS, 0)
+    fun dubVolume(context: Context): Int = prefs(context).getInt(KEY_DUB_VOLUME, 85)
+    fun originalVolume(context: Context): Int = prefs(context).getInt(KEY_ORIGINAL_VOLUME, 100)
+
+    fun save(context: Context, key: String, value: String) {
+        prefs(context).edit().putString(key, value).apply()
+    }
+
+    fun save(context: Context, key: String, value: Int) {
+        prefs(context).edit().putInt(key, value).apply()
+    }
+
+    val MODES = listOf(MODE_LIVE, MODE_TTS, MODE_TTS_GEMINI)
 }

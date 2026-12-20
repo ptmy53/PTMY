@@ -174,6 +174,11 @@ class DublajEngine(
         output.write(raw, 0, raw.size)
     }
 
+    /** Dublaj ses seviyesi (0-100). */
+    fun setVolume(percent: Int) {
+        track?.setVolume((percent.coerceIn(0, 100)) / 100f)
+    }
+
     fun release() {
         ready = false
         onState(false)

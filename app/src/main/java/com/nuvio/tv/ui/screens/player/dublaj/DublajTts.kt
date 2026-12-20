@@ -52,6 +52,7 @@ object DublajTts {
     @Volatile private var speaking = false
     @Volatile private var speechSeq = 0
     private var savedVolume = -1
+    private val geminiBusy = java.util.concurrent.atomic.AtomicBoolean(false)
 
     fun init(ctx: Context) {
         context = ctx.applicationContext
@@ -115,19 +116,19 @@ object DublajTts {
         }
         // Cihaz TTS'i kurulu değilse/hazır değilse Gemini TTS denenir.
         val apiKey = DublajConfig.apiKey(ctx)
+        // Aynı anda tek istek: kota boşa harcanmasın, eski cue'lar kuyrukta birikmesin.
+        if (!geminiBusy.compareAndSet(false, true)) return
         val gen = ++generation
         executor.execute {
             try {
                 val pcm = synthesize(text, apiKey)
                 if (pcm != null && gen == generation) {
                     play(pcm)
-                } else if (pcm == null) {
-                    // Kota/erişim sorunu: cihaz TTS'ine düş.
-                    speakDevice(text)
                 }
             } catch (t: Throwable) {
                 Log.w(TAG, "TTS hatası: ${t.message}")
-                speakDevice(text)
+            } finally {
+                geminiBusy.set(false)
             }
         }
     }
@@ -175,6 +176,12 @@ object DublajTts {
     }
 
     private fun play(pcm: ByteArray) {
+        // Oynatıcının ses gecikmesi + dublaj gecikmesi seslendirmeyi kaydırır.
+        val delayMs = (DublajTaps.audioDelayMs() + DublajTaps.dubDelayMs).coerceAtLeast(0)
+        if (delayMs > 0) main.postDelayed({ write(pcm) }, delayMs) else write(pcm)
+    }
+
+    private fun write(pcm: ByteArray) {
         val output = track ?: AudioTrack.Builder()
             .setAudioAttributes(AudioAttributes.Builder()
                 .setUsage(AudioAttributes.USAGE_MEDIA)

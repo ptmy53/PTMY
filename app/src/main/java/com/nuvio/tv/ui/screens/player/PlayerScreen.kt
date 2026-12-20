@@ -240,6 +240,11 @@ fun PlayerScreen(
     val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsState(initial = false)
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
+    // Dublaj ayarları (ses menüsünden değiştirilir)
+    var dublajMode by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.mode) }
+    var dublajDelay by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.dubDelayMs) }
+    var dublajVolume by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.dubVolume) }
+    var dublajOriginal by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.originalVolume) }
     val isRtl = isRtlLayout()
     val containerFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -2062,6 +2067,26 @@ fun PlayerScreen(
             isCenterMixAvailable = uiState.isCenterMixAvailable,
             nightMode = uiState.nightMode,
             isNightModeAvailable = uiState.isNightModeAvailable,
+            dublajMode = dublajMode,
+            dublajDelayMs = dublajDelay,
+            dublajVolume = dublajVolume,
+            dublajOriginalVolume = dublajOriginal,
+            onDublajModeChange = {
+                dublajMode = it
+                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateMode(context, it)
+            },
+            onDublajDelayChange = {
+                dublajDelay = it
+                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateDubDelayMs(context, it)
+            },
+            onDublajVolumeChange = {
+                dublajVolume = it
+                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateDubVolume(context, it)
+            },
+            onDublajOriginalVolumeChange = {
+                dublajOriginal = it
+                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateOriginalVolume(context, it)
+            },
             onTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectAudioTrack(it)) },
             onAudioDelayChange = { viewModel.onEvent(PlayerEvent.OnSetAudioDelayMs(it)) },
             onAmplificationChange = { viewModel.onEvent(PlayerEvent.OnSetAudioAmplificationDb(it)) },

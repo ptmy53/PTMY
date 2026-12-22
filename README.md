@@ -1,32 +1,110 @@
 <div align="center">
 
-  <img src="assets/brand/app_logo_wordmark.png" alt="Nuvio" width="300" />
+  <img src="assets/brand/app_logo_wordmark.png" alt="PTMY" width="300" />
 
   <p>
-    A free, open-source media app for your phone, your desktop, and the TV you already own.
+    Nuvio TV tabanlı, Türkçe seslendirme (dublaj) destekli Android TV medya oynatıcısı.
     <br />
-    Bring your own sources. Nuvio turns them into a library with artwork, ratings, subtitles, and your place saved on every screen.
+    Nuvio TV-based media player for Android TV with Turkish voice-over (dubbing) support.
   </p>
-
-  [Website](https://nuvio.tv) · [GitHub releases](https://github.com/NuvioMedia/NuvioTV/releases/latest) · [Support Nuvio](https://nuvio.tv/support)
 
 </div>
 
-## Get Nuvio TV
+---
 
-- [Android TV on Google Play](https://play.google.com/store/apps/details?id=com.nuvio.app)
-- [Android TV APK](https://github.com/NuvioMedia/NuvioTV/releases/latest)
+## Türkçe
 
-## Build from source
+### PTMY nedir?
 
-```bash
-git clone https://github.com/NuvioMedia/NuvioTV.git
-cd NuvioTV
-./gradlew :app:assembleFullDebug
+PTMY, açık kaynak [Nuvio TV](https://github.com/NuvioMedia/NuvioTV) oynatıcısının bir çatalıdır (fork). Kullandığın kaynakları (eklentiler, kütüphaneler) sen getirirsin; PTMY bunları kapak görselleri, puanlar, altyazılar ve her ekranda kaldığın yerle birlikte bir kütüphaneye dönüştürür. Üstüne Türkçe dublaj özellikleri eklenmiştir.
+
+### Özellikler
+
+- **Canlı dublaj (Gemini Live Translate)**: Yayın sesini gerçek zamanlı olarak Türkçeye çevirip seslendirir. Kurulum: [DUBLAJ.md](DUBLAJ.md)
+- **Altyazı TTS**: Altyazıları cihazın TTS motoruyla seslendirir (anında, kotasız).
+- **Altyazı Gemini**: Altyazıları Gemini TTS ile daha doğal bir sesle seslendirir (kotaya tabi).
+- Dublaj gecikmesi, dublaj ses seviyesi ve orijinal ses seviyesi ayarları (oynatıcı → ses menüsü).
+- Trakt / Simkl / MDBList ile takip senkronizasyonu.
+- Tema desteği, çoklu profil, Nuvio Sync hesabı ile eşitleme.
+
+### Kurulum
+
+- **Release (önerilen)**: `com.ptmy.tv` paketi. GitHub Releases sayfasındaki APK'yı kur.
+- **Debug**: `com.nuviodebug.com` paketi (geliştirme içindir, release ile yan yana kurulabilir).
+
+> Release ve debug farklı paket adları kullanır; verileri birbirine taşınmaz.
+
+### Derleme
+
+Gereksinim: JDK 17+, Android SDK (compileSdk 36), Windows/macOS/Linux.
+
+Anahtarlar ve kişisel bilgiler depoda **tutulmaz**; `local.properties` dosyasına yazılır (git tarafından yok sayılır).
+
+`local.properties` örneği:
+
+```properties
+sdk.dir=C\:\\Users\\KULLANICI\\AppData\\Local\\Android\\Sdk
+TRAKT_CLIENT_ID=<kendi Trakt API uygulamanin client id'si>
+# Trakt artik yeni uygulamalara secret vermiyor (PKCE); secret gerekmez.
+TMDB_API_KEY=<kendi TMDB anahtarin>
+NUVIO_SUPABASE_URL=<isteğe bağlı>
+NUVIO_SUPABASE_ANON_KEY=<isteğe bağlı>
 ```
 
-Nuvio TV is built with Kotlin, Jetpack Compose, TV Material 3, and Media3. Development requires Android Studio, a JDK, and the Android SDK.
+Trakt girişi için [trakt.tv](https://trakt.tv) hesabınla `developer.trakt.tv/apps` üzerinden kendi API uygulamanı oluştur (Redirect URI: `urn:ietf:wg:oauth:2.0:oob`).
 
-## License
+Derleme:
 
-[GNU General Public License v3.0](./LICENSE)
+```powershell
+$env:JAVA_HOME = '<JDK 17 yolu>'
+.\gradlew.bat :app:assembleFullRelease     # release APK
+.\gradlew.bat :app:assembleFullDebug       # debug APK
+```
+
+Çıktı: `app/build/outputs/apk/full/release/` (veya `debug/`).
+
+> Not: Release imzası için depoda keystore yoksa `CI_USE_DEBUG_SIGNING=true` ortam değişkeni ile debug anahtarıyla imzalanabilir.
+
+### Gizlilik
+
+- API anahtarları, hesap bilgileri, token'lar uygulama paketine **gömülmez**.
+- Hesaplar (Trakt, Nuvio Sync, debrid) uygulama içinde senin girişinle çalışma anında bağlanır.
+- `local.properties` ve imza anahtarları git'e dahil edilmez.
+
+---
+
+## English
+
+### What is PTMY?
+
+PTMY is a fork of the open-source [Nuvio TV](https://github.com/NuvioMedia/NuvioTV) player. Bring your own sources (addons, libraries); PTMY turns them into a library with artwork, ratings, subtitles and your place saved on every screen - plus Turkish dubbing features on top.
+
+### Features
+
+- **Live dubbing (Gemini Live Translate)**: translates the broadcast audio into Turkish in real time and speaks it. Setup: [DUBLAJ.md](DUBLAJ.md)
+- **Subtitle TTS**: reads subtitles with the device TTS engine (instant, no quota).
+- **Subtitle Gemini**: reads subtitles with Gemini TTS for a more natural voice (quota-limited).
+- Dubbing delay, dubbing volume and original-audio volume controls (player → audio menu).
+- Tracking sync with Trakt / Simkl / MDBList.
+- Theme support, multiple profiles, Nuvio Sync account sync.
+
+### Installation
+
+- **Release (recommended)**: package `com.ptmy.tv`. Install the APK from GitHub Releases.
+- **Debug**: package `com.nuviodebug.com` (for development; can be installed side by side).
+
+> Release and debug use different package names; data is not shared between them.
+
+### Building
+
+Requires: JDK 17+, Android SDK (compileSdk 36).
+
+Keys and personal data are **not** stored in the repository; they go into `local.properties` (git-ignored). See the Turkish section above for an example and build commands.
+
+For Trakt login, create your own API application at `developer.trakt.tv/apps` (Redirect URI: `urn:ietf:wg:oauth:2.0:oob`).
+
+### Privacy
+
+- No API keys, account credentials or tokens are embedded in the app package.
+- Accounts (Trakt, Nuvio Sync, debrid) are connected at runtime by your own login.
+- `local.properties` and signing keys are never committed.

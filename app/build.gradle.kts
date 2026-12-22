@@ -380,6 +380,12 @@ androidComponents {
         val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
         variant.applicationId.set(if (isPlaystore) "com.nuvio.appdebug" else "com.nuviodebug.com")
     }
+    // PTMY fork: release derlemesi kendi paket adiyla kurulur; resmi Nuvio
+    // uygulamasinin (com.nuvio.tv) uzerine yazmaz ve onunla cakismaz.
+    onVariants(selector().withBuildType("release")) { variant ->
+        val isPlaystore = variant.productFlavors.any { it.second == "playstore" }
+        variant.applicationId.set(if (isPlaystore) "com.ptmy.app" else "com.ptmy.tv")
+    }
     // Only the full flavor ships the in-app updater.
     onVariants(selector().withFlavor("distribution" to "full")) { variant ->
         // AGP makes no ART profile for debuggable variants, and ART ignores .dm files for them anyway.

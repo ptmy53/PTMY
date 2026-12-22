@@ -1440,7 +1440,10 @@ class WatchProgressRepositoryImpl(
         watchProgressPreferences.clearAll(profileId)
     }
 
-    override fun isDroppedShow(contentId: String): Boolean {
+    override fun isDroppedShow(contentId: String?): Boolean {
+        // Cached/persisted entries can carry a null contentId (lenient JSON parsing);
+        // an unknown id can never be a dropped show.
+        if (contentId.isNullOrBlank()) return false
         return activeProgressProviderId
             ?.let(trackingProgressProviders::provider)
             ?.isHiddenFromProgress(contentId) == true

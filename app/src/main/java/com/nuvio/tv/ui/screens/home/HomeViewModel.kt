@@ -949,6 +949,7 @@ class HomeViewModel @Inject constructor(
             // Render cached items immediately — don't wait for Trakt/allProgress.
             // The pipeline will replace these with live data once it completes.
             val inProgressItems = cachedInProgress
+                .filter { it.contentId != null }
                 .filter { !watchProgressRepository.isDroppedShow(it.contentId) }
                 .map { cached ->
                     ContinueWatchingItem.InProgress(
@@ -976,6 +977,7 @@ class HomeViewModel @Inject constructor(
                     )
                 }
             val nextUpItems = cachedNextUp
+                .filter { it.contentId != null }
                 .filter { !watchProgressRepository.isDroppedShow(it.contentId) }
                 .filter { nextUpDismissKey(it.contentId, it.seedSeason, it.seedEpisode) !in dismissedNextUp }
                 .map { cached ->

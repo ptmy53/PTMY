@@ -3587,4 +3587,10 @@
     <string name="player_disc_title_extra">Ek İçerik · %1$d dk</string>
     <string name="player_disc_title_subtitles">Altyazılar %1$s</string>
     <string name="player_disc_title_failed">Bu başlık oynatılamadı</string>
+    <string name="dublaj_section_title">Dublaj</string>
+    <string name="dublaj_gemini_key_row_title">Gemini API anahtarı</string>
+    <string name="dublaj_gemini_key_row_subtitle">Canlı dublaj ve Gemini TTS için kullanılır</string>
+    <string name="dublaj_gemini_key_not_set">Tanımlı değil</string>
+    <string name="dublaj_gemini_key_title">Gemini API anahtarı</string>
+    <string name="dublaj_gemini_key_subtitle">Google AI Studio\'dan aldığın anahtarı yapıştır (aistudio.google.com/apikey)</string>
 </resources>

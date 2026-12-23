@@ -201,6 +201,11 @@ fun AdvancedSettingsContent(
     var latencyMs by remember { mutableStateOf<Long?>(null) }
     var downloadMbps by remember { mutableStateOf<Double?>(null) }
     var errorMessage by remember { mutableStateOf<String?>(null) }
+    // Dublaj: Gemini API anahtari (APK'ya gomulmez, SharedPreferences'e yazilir).
+    var geminiApiKey by remember {
+        mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajConfig.apiKey(context))
+    }
+    var showGeminiKeyDialog by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val unknownError = stringResource(R.string.error_unknown)
@@ -805,6 +810,24 @@ fun AdvancedSettingsContent(
             }
         }
 
+        item(key = "dublaj_gemini_key") {
+            SettingsGroupCard(
+                modifier = Modifier.fillMaxWidth(),
+                title = stringResource(R.string.dublaj_section_title)
+            ) {
+                SettingsActionRow(
+                    title = stringResource(R.string.dublaj_gemini_key_row_title),
+                    subtitle = stringResource(R.string.dublaj_gemini_key_row_subtitle),
+                    value = if (geminiApiKey.isBlank()) {
+                        stringResource(R.string.dublaj_gemini_key_not_set)
+                    } else {
+                        "•••• " + geminiApiKey.takeLast(4)
+                    },
+                    onClick = { showGeminiKeyDialog = true }
+                )
+            }
+        }
+
         if (dvPlayerSettings.internalPlayerEngine == InternalPlayerEngine.EXOPLAYER ||
             dvPlayerSettings.internalPlayerEngine == InternalPlayerEngine.AUTO) {
             item(key = "dv_conversion_mode") {
@@ -880,6 +903,22 @@ fun AdvancedSettingsContent(
                 )
             },
             onDismiss = { showSentryDialog = false }
+        )
+    }
+
+    if (showGeminiKeyDialog) {
+        GeminiApiKeyDialog(
+            initialKey = geminiApiKey,
+            onConfirm = { newKey ->
+                com.nuvio.tv.ui.screens.player.dublaj.DublajConfig.save(
+                    context,
+                    com.nuvio.tv.ui.screens.player.dublaj.DublajConfig.KEY_API_KEY,
+                    newKey
+                )
+                geminiApiKey = newKey
+                showGeminiKeyDialog = false
+            },
+            onDismiss = { showGeminiKeyDialog = false }
         )
     }
 }

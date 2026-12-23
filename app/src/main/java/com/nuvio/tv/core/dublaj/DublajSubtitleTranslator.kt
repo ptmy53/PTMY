@@ -30,7 +30,8 @@ object DublajSubtitleTranslator {
     private const val TAG = "DublajAltyazi"
     private const val OPENSUBTITLES_BASE = "https://opensubtitles-v3.strem.io"
     private const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
-    private const val TRANSLATE_MODEL = "gemini-3.5-flash"
+    // Birincil model kotaya takılırsa (429) veya bulunamazsa (404) sıradaki denenir.
+    private val TRANSLATE_MODELS = listOf("gemini-3.5-flash", "gemini-3.5-flash-lite")
     private const val CHUNK_SIZE = 40
 
     private const val PROMPT =
@@ -47,6 +48,10 @@ object DublajSubtitleTranslator {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val jobs = ConcurrentHashMap<String, CompletableDeferred<String?>>()
 
+    /** Kotaya takılan modeli atlamak için: şu an kullanılan model indeksi. */
+    @Volatile
+    private var modelIndex = 0
+
     private data class Cue(val index: Int, val time: String, val text: String)
 
     fun isConfigured(context: Context): Boolean = DublajConfig.apiKey(context).isNotBlank()
@@ -56,7 +61,7 @@ object DublajSubtitleTranslator {
     private fun cacheFile(context: Context, key: String): File = File(cacheDir(context), "$key.srt")
 
     fun keyFor(type: String, id: String, videoId: String?): String =
-        "${videoId ?: id}-$type".replace(Regex("[^A-Za-z0-9._-]"), "_")
+        ("v2-${videoId ?: id}-$type").replace(Regex("[^A-Za-z0-9._-]"), "_")
 
     /**
      * Çeviriyi arka planda başlatır (önbellekte varsa hemen döner) ve anahtarı döndürür.
@@ -114,7 +119,8 @@ object DublajSubtitleTranslator {
         val translated = HashMap<Int, String>()
         var done = 0
         for (chunk in cues.chunked(CHUNK_SIZE)) {
-            val result = translateChunk(chunk, apiKey)
+            // Bir parça bile çevrilemezse yarım/İngilizce altyazıyı önbelleğe yazmayız.
+            val result = translateChunk(chunk, apiKey) ?: return null
             translated.putAll(result)
             done += chunk.size
             Log.i(TAG, "Çeviri ilerlemesi: $done/${cues.size}")
@@ -130,58 +136,71 @@ object DublajSubtitleTranslator {
         }
     }
 
-    private fun translateChunk(chunk: List<Cue>, apiKey: String): Map<Int, String> {
+    private fun translateChunk(chunk: List<Cue>, apiKey: String): Map<Int, String>? {
         val numbered = chunk.joinToString("\n") { cue ->
             "${cue.index}|${cue.text.replace('\n', ' ').trim()}"
         }
+        val prompt = "$PROMPT\n\n$numbered"
+        val start = modelIndex
+        for (i in start until TRANSLATE_MODELS.size) {
+            val model = TRANSLATE_MODELS[i]
+            val text = callGemini(model, prompt, apiKey)
+            if (text != null) {
+                if (i != modelIndex) modelIndex = i
+                val result = HashMap<Int, String>()
+                for (line in text.lines()) {
+                    val trimmed = line.trim()
+                    if (trimmed.isEmpty()) continue
+                    val sep = trimmed.indexOf('|')
+                    if (sep <= 0) continue
+                    val index = trimmed.substring(0, sep).trim().toIntOrNull() ?: continue
+                    val value = trimmed.substring(sep + 1).trim()
+                    if (value.isNotEmpty()) result[index] = value
+                }
+                if (result.isNotEmpty()) return result
+            }
+        }
+        return null
+    }
+
+    /** Tek bir Gemini isteği; başarısızsa null döner (çağıran sıradaki modeli dener). */
+    private fun callGemini(model: String, prompt: String, apiKey: String): String? {
         val body = JSONObject()
             .put(
                 "contents",
                 JSONArray().put(
                     JSONObject().put(
                         "parts",
-                        JSONArray().put(JSONObject().put("text", "$PROMPT\n\n$numbered"))
+                        JSONArray().put(JSONObject().put("text", prompt))
                     )
                 )
             )
             .put("generationConfig", JSONObject().put("temperature", 0.2))
         val request = Request.Builder()
-            .url("$GEMINI_BASE/$TRANSLATE_MODEL:generateContent")
+            .url("$GEMINI_BASE/$model:generateContent")
             .header("x-goog-api-key", apiKey)
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
-        val responseText = try {
+        return try {
             client.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
-                    Log.w(TAG, "Gemini HTTP ${response.code}")
-                    return emptyMap()
+                    Log.w(TAG, "Gemini($model) HTTP ${response.code}")
+                    return null
                 }
-                response.body?.string()
+                val responseText = response.body?.string() ?: return null
+                val parts = JSONObject(responseText).optJSONArray("candidates")
+                    ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
+                    ?: return null
+                buildString {
+                    for (i in 0 until parts.length()) {
+                        append(parts.optJSONObject(i)?.optString("text").orEmpty())
+                    }
+                }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Gemini isteği başarısız: ${e.message}")
-            return emptyMap()
-        } ?: return emptyMap()
-
-        val text = StringBuilder()
-        val candidates = JSONObject(responseText).optJSONArray("candidates") ?: return emptyMap()
-        val parts = candidates.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-            ?: return emptyMap()
-        for (i in 0 until parts.length()) {
-            text.append(parts.optJSONObject(i)?.optString("text").orEmpty())
+            Log.w(TAG, "Gemini($model) isteği başarısız: ${e.message}")
+            null
         }
-
-        val result = HashMap<Int, String>()
-        for (line in text.lines()) {
-            val trimmed = line.trim()
-            if (trimmed.isEmpty()) continue
-            val sep = trimmed.indexOf('|')
-            if (sep <= 0) continue
-            val index = trimmed.substring(0, sep).trim().toIntOrNull() ?: continue
-            val value = trimmed.substring(sep + 1).trim()
-            if (value.isNotEmpty()) result[index] = value
-        }
-        return result
     }
 
     /** Yedek kaynak: OpenSubtitles v3 listesinden İngilizce altyazı adresi. */

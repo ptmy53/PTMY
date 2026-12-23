@@ -2,8 +2,10 @@ package com.nuvio.tv.data.repository
 
 import android.content.Context
 import android.util.Log
+import com.nuvio.tv.core.dublaj.DublajSubtitleTranslator
 import com.nuvio.tv.core.network.NetworkResult
 import com.nuvio.tv.core.network.safeApiCall
+import com.nuvio.tv.core.server.DublajSubtitleServer
 import com.nuvio.tv.data.local.AddonPreferences
 import com.nuvio.tv.data.mediaserver.ServerItemRef
 import com.nuvio.tv.data.remote.api.AddonApi
@@ -67,7 +69,7 @@ class SubtitleRepositoryImpl @Inject constructor(
         Log.d(TAG, "Found ${subtitleAddons.size} subtitle addons: ${subtitleAddons.map { it.name }}")
 
         if (subtitleAddons.isEmpty()) {
-            return@withContext emptyList()
+            return@withContext dublajBuiltinSubtitles(type, id, videoId, null)
         }
 
         val total = subtitleAddons.size
@@ -123,7 +125,43 @@ class SubtitleRepositoryImpl @Inject constructor(
             TAG,
             "Subtitle fetch completed total=${result.size} fromAddons=${subtitleAddons.size} in ${System.currentTimeMillis() - startedAtMs}ms"
         )
-        result
+        // Yerleşik AI çevirisi: kurulu eklentilerden gelen İngilizce altyazı varsa onu,
+        // yoksa OpenSubtitles v3'ü kaynak alır (hangi siteden geldiği fark etmez).
+        val englishFromAddons = result.firstOrNull { sub ->
+            sub.url.startsWith("http", ignoreCase = true) &&
+                (sub.lang.startsWith("en", ignoreCase = true) || sub.lang.startsWith("eng", ignoreCase = true))
+        }?.url
+        result + dublajBuiltinSubtitles(type, id, videoId, englishFromAddons)
+    }
+
+    /**
+     * Yerleşik Dublaj TV kaynağı: İngilizce altyazıyı Gemini ile Türkçeye çevirir.
+     * Gemini anahtarı tanımlı değilse hiçbir şey eklenmez.
+     */
+    private fun dublajBuiltinSubtitles(
+        type: String,
+        id: String,
+        videoId: String?,
+        englishSourceUrl: String?
+    ): List<Subtitle> {
+        return try {
+            if (!DublajSubtitleTranslator.isConfigured(context)) return emptyList()
+            val port = DublajSubtitleServer.ensureStarted(context) ?: return emptyList()
+            val key = DublajSubtitleTranslator.prepare(context, type, id, videoId, englishSourceUrl)
+            listOf(
+                Subtitle(
+                    id = "dublaj-tv-$key",
+                    url = "http://127.0.0.1:$port/dublaj/$key.srt",
+                    lang = "tr",
+                    addonName = "Dublaj TV",
+                    addonLogo = null,
+                    label = "Türkçe (AI çeviri)"
+                )
+            )
+        } catch (e: Exception) {
+            Log.w(TAG, "Dublaj TV altyazı kaynağı eklenemedi: ${e.message}")
+            emptyList()
+        }
     }
 
     private fun canonicalSubtitleType(type: String): String {

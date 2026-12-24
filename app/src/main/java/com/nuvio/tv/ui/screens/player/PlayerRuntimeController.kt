@@ -947,7 +947,22 @@ class PlayerRuntimeController(
         episodeStreamsScope?.cancel()
         episodeStreamsScope = null
     }
+    // ---- dub-addon: PTMY portu - dublaj ses durum alanlari─▒ (apply-hooks.py s─▒n─▒f─▒n sonuna ekler) ----
+    internal var streamExternalAudios: List<com.nuvio.tv.domain.model.ExternalAudio> = emptyList()
+        set(value) {
+            field = value
+            // createMediaSource a├ğ─▒k├ğa dublaj verilmeyen ├ğa─şr─▒larda bu listeyi kullan─▒r.
+            mediaSourceFactory.dubExternalAudios = value
+        }
+    internal var dubSearchJob: kotlinx.coroutines.Job? = null
+    internal var dubSyncJob: kotlinx.coroutines.Job? = null
+    internal var dubAutoSearchStarted = false
 
+    init {
+        DubUi.attach(this)
+        streamExternalAudios = StreamSidecarAudio.forUrl(initialStreamUrl)
+            .ifEmpty { StreamSidecarAudio.forUrl(currentStreamUrl) }
+    }
 }
 
 internal fun PlayerRuntimeController.beginSwitchTraceSession(

@@ -296,6 +296,7 @@ private fun AudioTracksContent(
             color = Color.White.copy(alpha = 0.7f),
             modifier = Modifier.padding(top = NuvioTheme.spacing.sm, bottom = NuvioTheme.spacing.md)
         )
+        DubAudioRows(rightFocusRequester)
         return
     }
 
@@ -326,6 +327,7 @@ private fun AudioTracksContent(
                 }
             )
         }
+        item(key = "dub_audio_rows") { DubAudioRows(rightFocusRequester) }
     }
 }
 

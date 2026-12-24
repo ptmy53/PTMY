@@ -686,6 +686,7 @@ private fun PlayerRuntimeController.applyStreamMetadata(stream: Stream) {
     currentVideoHash = stream.behaviorHints?.videoHash
     currentVideoSize = stream.behaviorHints?.videoSize
     streamSubtitles = stream.subtitles
+    streamExternalAudios = StreamSidecarAudio.forUrl(stream.url.orEmpty())
     currentAddonName = stream.addonName
     currentAddonLogo = stream.addonLogo
     currentStreamDescription = stream.description

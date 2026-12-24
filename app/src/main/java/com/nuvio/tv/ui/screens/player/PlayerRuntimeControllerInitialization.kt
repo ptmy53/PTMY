@@ -280,6 +280,7 @@ internal fun PlayerRuntimeController.initializePlayer(
             if (effectiveInternalPlayerEngine == InternalPlayerEngine.AUTO) {
                 effectiveInternalPlayerEngine = resolveAutoInternalPlayerEngine()
             }
+            effectiveInternalPlayerEngine = dubForceExoEngine(effectiveInternalPlayerEngine)
             runtimeInternalPlayerEngineOverride = overrideInternalPlayerEngine
             if (overrideInternalPlayerEngine == null && playerSettings.internalPlayerEngine == InternalPlayerEngine.AUTO) {
                 resolvedAutoPlayerEngine = effectiveInternalPlayerEngine
@@ -1278,6 +1279,7 @@ internal fun PlayerRuntimeController.initializePlayer(
                         )
                         if (playbackState == Player.STATE_READY) {
                             mediaSourceFactory.unlockStartupPrefetch()
+                            dubOnPlayerReady()
                         }
                         val playerDuration = duration
                         if (playerDuration > lastKnownDuration) { lastKnownDuration = playerDuration }
@@ -2427,7 +2429,7 @@ private class SubtitleOffsetRenderersFactory(
             mainHandler.post { speedAwareSink?.notifyAudioProcessingRequirementChanged() }
         }
         val trueHdSink = com.nuvio.tv.ui.screens.player.iec.IecPassthroughAudioSink(
-            sink = AudioSyncTaps.wrapAudioSink(baseAudioSink),
+            sink = DubStretchAudioSink(AudioSyncTaps.wrapAudioSink(baseAudioSink)),
             hbrIecEnabled = !forceOpticalPassthrough && !bluetoothForcePcm && !initialForcePcm,
             dtsHdIecEnabled = false,
             outputRouteKey = { AudioOutputRouteDetector.detect(context)?.key },

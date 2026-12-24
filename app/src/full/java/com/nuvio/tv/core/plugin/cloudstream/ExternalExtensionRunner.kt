@@ -887,6 +887,7 @@ class ExternalExtensionRunner @Inject constructor(
             if (referer.isNotBlank()) put("Referer", referer)
         }
 
+        registerDubAudios(this)
         return LocalScraperResult(
             title = name,
             name = source,

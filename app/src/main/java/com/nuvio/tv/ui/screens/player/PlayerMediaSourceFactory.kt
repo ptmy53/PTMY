@@ -191,7 +191,44 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
         mediaMetadata: androidx.media3.common.MediaMetadata? = null,
         cacheKey: String? = null,
         bluray: BlurayPlaylistResolver.RemoteLayout? = null,
-        clearKeys: String? = null
+        clearKeys: String? = null,
+        externalAudios: List<com.nuvio.tv.domain.model.ExternalAudio>? = null,
+        useDiskCache: Boolean = true
+    ): MediaSource {
+        val base = createBaseMediaSource(
+        context = context,
+        url = url,
+        headers = headers,
+        subtitleConfigurations = subtitleConfigurations,
+        subtitleRoutes = subtitleRoutes,
+        filename = filename,
+        responseHeaders = responseHeaders,
+        mimeTypeOverride = mimeTypeOverride,
+        audioDelayUsProvider = audioDelayUsProvider,
+        mediaMetadata = mediaMetadata,
+        cacheKey = cacheKey,
+        bluray = bluray,
+        clearKeys = clearKeys,
+            useDiskCache = useDiskCache
+        )
+        return mergeDubAudios(context, base, externalAudios ?: dubExternalAudios)
+    }
+
+    private fun createBaseMediaSource(
+        context: Context,
+        url: String,
+        headers: Map<String, String>,
+        subtitleConfigurations: List<MediaItem.SubtitleConfiguration> = emptyList(),
+        subtitleRoutes: Map<String, SubtitleRoute> = emptyMap(),
+        filename: String? = null,
+        responseHeaders: Map<String, String> = emptyMap(),
+        mimeTypeOverride: String? = null,
+        audioDelayUsProvider: (() -> Long)? = null,
+        mediaMetadata: androidx.media3.common.MediaMetadata? = null,
+        cacheKey: String? = null,
+        bluray: BlurayPlaylistResolver.RemoteLayout? = null,
+        clearKeys: String? = null,
+        useDiskCache: Boolean = true
     ): MediaSource {
         val sanitizedHeaders = sanitizeHeaders(headers)
         // A Blu-ray folder plays its feature playlist, clip by clip.
@@ -316,13 +353,15 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             }
 
         // 2. VOD disk cache (opt-in).
-        val useVodCache = ENABLE_VOD_CACHE && vodCacheEnabled && !isHls && !isDash && shouldUseVodCache(url)
+        val useVodCache = useDiskCache && ENABLE_VOD_CACHE && vodCacheEnabled && !isHls && !isDash && shouldUseVodCache(url)
         // A playback started inside the delay window would have its own data swept out from under it.
-        pendingEvictionJob?.cancel()
-        pendingEvictionJob = null
-        currentVodCacheUrl = url
-        currentVodCacheResolvedUrl = null
-        vodCacheEvictor?.resetTrimAnchor()
+        if (useDiskCache) {
+            pendingEvictionJob?.cancel()
+            pendingEvictionJob = null
+            currentVodCacheUrl = url
+            currentVodCacheResolvedUrl = null
+            vodCacheEvictor?.resetTrimAnchor()
+        }
         // Size the cache only when used; 0 means off or not enough free space (skip, stream direct).
         val vodCacheMaxBytes = if (useVodCache && !isVodCacheDisabled) resolveVodCacheMaxBytes() else 0L
         val vodCacheActive = vodCacheMaxBytes > 0L
@@ -341,7 +380,7 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             progressiveUpstreamFactory
         }
         // The buffer only pays off against the cache's per-call cost, so a direct stream keeps its original chain.
-        val progressiveFactory: DataSource.Factory = if (currentVodCacheActive) {
+        val progressiveFactory: DataSource.Factory = if (useDiskCache && currentVodCacheActive) {
             DataSource.Factory { BufferedReadDataSource(cachedProgressiveFactory.createDataSource()) }
         } else {
             cachedProgressiveFactory
@@ -1360,6 +1399,78 @@ internal class PlayerMediaSourceFactory(private val context: Context) {
             runCatching {
                 URLDecoder.decode(value.replace("+", "%2B"), Charsets.UTF_8.name())
             }.getOrNull()
+    }
+
+    // ---- dub-addon: PTMY portu - harici dublaj ses kaynaklari─▒ (apply-hooks.py s─▒n─▒f─▒n sonuna ekler) ----
+    /** Controller ayarlar; createMediaSource'ta `externalAudios` verilmediyse bu liste birle┼ştirilir. */
+    @Volatile
+    internal var dubExternalAudios: List<com.nuvio.tv.domain.model.ExternalAudio> = emptyList()
+
+    private val dubDirectAudioExtensions =
+        listOf("mp3", "aac", "m4a", "ogg", "opus", "flac", "wav", "mka", "ac3", "eac3", "mp4", "webm")
+
+    private fun dubHasDirectAudioExtension(url: String): Boolean {
+        val path = url.substringBefore('#').substringBefore('?').lowercase()
+        return dubDirectAudioExtensions.any { path.endsWith(".$it") }
+    }
+
+    internal fun createExternalAudioSource(
+        context: Context,
+        audio: com.nuvio.tv.domain.model.ExternalAudio
+    ): MediaSource? {
+        val audioUrl = audio.url.substringBefore("#.m3u8").takeIf { it.startsWith("http") } ?: return null
+        val audioHeaders = sanitizeHeaders(audio.headers.orEmpty())
+        val mime = if (audioUrl.contains(".mpd", ignoreCase = true)) {
+            MimeTypes.APPLICATION_MPD
+        } else if (audioUrl.contains(".m3u8", ignoreCase = true) ||
+            audio.url.endsWith("#.m3u8")
+        ) {
+            MimeTypes.APPLICATION_M3U8
+        } else if (dubHasDirectAudioExtension(audioUrl)) {
+            null
+        } else {
+            // Extensionless audio links (typical for CDN playlists) are HLS.
+            MimeTypes.APPLICATION_M3U8
+        }
+        val dataSourceFactory = DefaultDataSource.Factory(
+            context,
+            PlayerPlaybackNetworking.createHttpDataSourceFactory(audioHeaders, useLongReadTimeout = false)
+        )
+        val itemBuilder = MediaItem.Builder().setUri(audioUrl)
+        mime?.let(itemBuilder::setMimeType)
+        val item = itemBuilder.build()
+        return when (mime) {
+            MimeTypes.APPLICATION_M3U8 -> HlsMediaSource.Factory(dataSourceFactory)
+                .setAllowChunklessPreparation(true)
+                .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                .createMediaSource(item)
+            MimeTypes.APPLICATION_MPD -> DashMediaSource.Factory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                .createMediaSource(item)
+            else -> DefaultMediaSourceFactory(dataSourceFactory)
+                .setLoadErrorHandlingPolicy(loadErrorHandlingPolicy)
+                .createMediaSource(item)
+        }
+    }
+
+    /**
+     * Dublaj seslerini ana kaynakla birle┼ştirir. Ba┼şka h─▒zdaki (25 fps PAL / 23.976 fps film)
+     * dublaj film zaman─▒na ├ğevrilir; sesi DubStretchAudioSink uzat─▒r. Normal dublaja dokunulmaz.
+     * clipDurations: k─▒sa kaynak oynatmay─▒ kilitlemesin.
+     */
+    internal fun mergeDubAudios(
+        context: Context,
+        base: MediaSource,
+        externalAudios: List<com.nuvio.tv.domain.model.ExternalAudio>
+    ): MediaSource {
+        if (externalAudios.isEmpty()) return base
+        val audioSources = externalAudios.mapNotNull { audio ->
+            createExternalAudioSource(context, audio)
+                ?.let { DubStretchMediaSource.wrapIfNeeded(it, audio.stretchRatio) }
+        }
+        Log.i(LOG_TAG, "EXTERNAL_AUDIO: requested=${externalAudios.size} built=${audioSources.size}")
+        if (audioSources.isEmpty()) return base
+        return androidx.media3.exoplayer.source.MergingMediaSource(false, true, base, *audioSources.toTypedArray())
     }
 }
 

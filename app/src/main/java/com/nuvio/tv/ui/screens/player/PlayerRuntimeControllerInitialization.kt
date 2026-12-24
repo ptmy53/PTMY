@@ -2420,14 +2420,32 @@ private class SubtitleOffsetRenderersFactory(
         val baseAudioSink = builder.build()
         // Audio sync hook: tap the base sink so the returned sink stays a PlaybackSpeedAwareAudioSink
         // and buildAudioRenderers keeps installing PlaybackSpeedAwareAudioRenderer.
+        // TrueHD passthrough (IEC 61937 / MAT): paketlenemeyen formatlar eski yolu kullanır.
+        var speedAwareSink: PlaybackSpeedAwareAudioSink? = null
+        val mainHandler = Handler(android.os.Looper.getMainLooper())
+        val reselectAudio: () -> Unit = {
+            mainHandler.post { speedAwareSink?.notifyAudioProcessingRequirementChanged() }
+        }
+        val trueHdSink = com.nuvio.tv.ui.screens.player.iec.IecPassthroughAudioSink(
+            sink = AudioSyncTaps.wrapAudioSink(baseAudioSink),
+            hbrIecEnabled = !forceOpticalPassthrough && !bluetoothForcePcm && !initialForcePcm,
+            dtsHdIecEnabled = false,
+            outputRouteKey = { AudioOutputRouteDetector.detect(context)?.key },
+            onIecBecameReady = reselectAudio,
+            onIecFailed = reselectAudio,
+            stallMemory = com.nuvio.tv.ui.screens.player.iec.IecOutputStallWatch.SharedMemory,
+            trackRelease = com.nuvio.tv.ui.screens.player.iec.IecTrackRelease.shared,
+            trueHdResumeBlankEnabled = true
+        )
         val playbackSpeedAwareAudioSink = PlaybackSpeedAwareAudioSink(
             sink = com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.wrap(
                 context,
-                AudioSyncTaps.wrapAudioSink(baseAudioSink)
+                trueHdSink
             ),
             initialForcePcm = initialForcePcm,
             forcePcmForBluetooth = bluetoothForcePcm
         )
+        speedAwareSink = playbackSpeedAwareAudioSink
         playbackSpeedAwareAudioSink.setInitialPlaybackSpeed(playbackSpeedProvider())
         onPlaybackSpeedAwareAudioSinkCreated(playbackSpeedAwareAudioSink)
         return playbackSpeedAwareAudioSink

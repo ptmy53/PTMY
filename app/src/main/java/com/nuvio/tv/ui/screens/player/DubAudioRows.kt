@@ -1,4 +1,4 @@
-@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
+﻿@file:OptIn(androidx.tv.material3.ExperimentalTvMaterial3Api::class)
 
 package com.nuvio.tv.ui.screens.player
 
@@ -17,14 +17,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nuvio.tv.core.dub.DubAutoSettings
-import com.nuvio.tv.ui.screens.player.dublaj.DublajConfig
 import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.domain.model.ExternalAudio
 import java.lang.ref.WeakReference
 
 /**
- * Ses menüsündeki dublaj satırlarının oynatıcıya bağlı. En son oluşturulan
- * [PlayerRuntimeController] kendisi buraya başlar (bkz. append/PlayerRuntimeController.members.txt).
+ * Ses menüsündeki dublaj satırlarının oynatıcıya köprüsü. En son oluşturulan
+ * [PlayerRuntimeController] kendisini buraya bağlar.
  */
 internal object DubUi {
     private var ref: WeakReference<PlayerRuntimeController>? = null
@@ -36,13 +35,12 @@ internal object DubUi {
     val controller: PlayerRuntimeController? get() = ref?.get()
 }
 
-/** Ses menüsüne eklenen satırlar: "Türkçe dublaj ara", "Dublaj otomatik senkronla" ve "Gemini Live kapat" (+ anahtarlar). */
+/** Ses menüsüne eklenen satırlar: "Türkçe dublaj ara" ve "Dublajı otomatik senkronla" (+ anahtarları). */
 @Composable
 internal fun DubAudioRows(rightFocusRequester: FocusRequester) {
     val context = LocalContext.current
     var autoSearch by remember { mutableStateOf(DubAutoSettings.isAutoSearchEnabled(context)) }
     var autoSync by remember { mutableStateOf(DubAutoSettings.isAutoSyncEnabled(context)) }
-    var liveEnabled by remember { mutableStateOf(DublajConfig.liveEnabled(context)) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         DubActionRow(
             label = "Türkçe dublaj ara",
@@ -61,7 +59,7 @@ internal fun DubAudioRows(rightFocusRequester: FocusRequester) {
             rightFocusRequester = rightFocusRequester
         )
         DubActionRow(
-            label = "Dublaj otomatik senkronla",
+            label = "Dublajı otomatik senkronla",
             icon = Icons.Default.Refresh,
             onClick = {
                 DubUi.controller?.let {
@@ -76,22 +74,10 @@ internal fun DubAudioRows(rightFocusRequester: FocusRequester) {
             },
             rightFocusRequester = rightFocusRequester
         )
-        DubActionRow(
-            label = "Gemini Live kapat",
-            icon = Icons.Default.Refresh,
-            onClick = {
-            },
-            switchChecked = liveEnabled,
-            onSwitchChange = {
-                liveEnabled = it
-                DublajConfig.save(context, DublajConfig.KEY_LIVE_ENABLED, it)
-            },
-            rightFocusRequester = rightFocusRequester
-        )
     }
 }
 
-/** Dublaj varsa oynatıcıyı ExoPlayer'a zorlar (harici ses yalnızca MergingMediaSource ile birleştirir). */
+/** Dublaj varsa oynatıcıyı ExoPlayer'a zorlar (harici ses yalnızca MergingMediaSource ile birleşir). */
 internal fun PlayerRuntimeController.dubForceExoEngine(engine: InternalPlayerEngine): InternalPlayerEngine {
     var result = engine
     if (streamExternalAudios.isNotEmpty() && result != InternalPlayerEngine.EXOPLAYER) {

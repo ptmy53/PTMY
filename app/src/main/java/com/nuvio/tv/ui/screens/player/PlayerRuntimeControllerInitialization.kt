@@ -889,8 +889,6 @@ internal fun PlayerRuntimeController.initializePlayer(
 
             audioDelayUs.set(_uiState.value.audioDelayMs.toLong() * 1000L)
             subtitleDelayUs.set(_uiState.value.subtitleDelayMs.toLong() * 1000L)
-            // Dublaj sesi de oynatıcının ses gecikmesi ayarını izler.
-            com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.setAudioDelayProvider { audioDelayUs.get() }
 
             // ── Fallback Codec Setup ──
             // mapDv7ToHevc is now driven by effective mode (HDR10_BASE_LAYER strips DV7),
@@ -1001,7 +999,6 @@ internal fun PlayerRuntimeController.initializePlayer(
                 },
                 onCuesShown = { cues ->
                     subtitleCueTracker.update(cues)
-                    com.nuvio.tv.ui.screens.player.dublaj.DublajTts.onCues(cues)
                 },
                 presentCues = { cues -> presentExoCues(cues) }
             ).setExtensionRendererMode(effectiveDecoderPriority)
@@ -2440,10 +2437,7 @@ private class SubtitleOffsetRenderersFactory(
             trueHdResumeBlankEnabled = true
         )
         val playbackSpeedAwareAudioSink = PlaybackSpeedAwareAudioSink(
-            sink = com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.wrap(
-                context,
-                trueHdSink
-            ),
+            sink = trueHdSink,
             initialForcePcm = initialForcePcm,
             forcePcmForBluetooth = bluetoothForcePcm
         )

@@ -240,11 +240,6 @@ fun PlayerScreen(
     val effectiveAutoplayEnabled by viewModel.effectiveAutoplayEnabled.collectAsState(initial = false)
     val lifecycleOwner = LocalLifecycleOwner.current
     val context = LocalContext.current
-    // Dublaj ayarları (ses menüsünden değiştirilir)
-    var dublajMode by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.mode) }
-    var dublajDelay by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.dubDelayMs) }
-    var dublajVolume by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.dubVolume) }
-    var dublajOriginal by remember { mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.originalVolume) }
     val isRtl = isRtlLayout()
     val containerFocusRequester = remember { FocusRequester() }
     val playPauseFocusRequester = remember { FocusRequester() }
@@ -1535,19 +1530,6 @@ fun PlayerScreen(
                 .then(playerControlsDim)
         )
 
-        // Canlı dublaj açıkken sol altta şeffaf "D" göstergesi.
-        val dublajActive by com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.active.collectAsState()
-        if (dublajActive) {
-            androidx.compose.material3.Text(
-                text = "D",
-                color = Color.White.copy(alpha = 0.35f),
-                fontSize = 20.sp,
-                modifier = Modifier
-                    .align(Alignment.BottomStart)
-                    .padding(start = 28.dp, bottom = if (uiState.showControls) 122.dp else 30.dp)
-                    .zIndex(2.1f)
-            )
-        }
 
         val showClockOverlay = uiState.showControls &&
             uiState.osdClockEnabled &&
@@ -2067,26 +2049,6 @@ fun PlayerScreen(
             isCenterMixAvailable = uiState.isCenterMixAvailable,
             nightMode = uiState.nightMode,
             isNightModeAvailable = uiState.isNightModeAvailable,
-            dublajMode = dublajMode,
-            dublajDelayMs = dublajDelay,
-            dublajVolume = dublajVolume,
-            dublajOriginalVolume = dublajOriginal,
-            onDublajModeChange = {
-                dublajMode = it
-                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateMode(context, it)
-            },
-            onDublajDelayChange = {
-                dublajDelay = it
-                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateDubDelayMs(context, it)
-            },
-            onDublajVolumeChange = {
-                dublajVolume = it
-                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateDubVolume(context, it)
-            },
-            onDublajOriginalVolumeChange = {
-                dublajOriginal = it
-                com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.updateOriginalVolume(context, it)
-            },
             onTrackSelected = { viewModel.onEvent(PlayerEvent.OnSelectAudioTrack(it)) },
             onAudioDelayChange = { viewModel.onEvent(PlayerEvent.OnSetAudioDelayMs(it)) },
             onAmplificationChange = { viewModel.onEvent(PlayerEvent.OnSetAudioAmplificationDb(it)) },
@@ -2608,12 +2570,6 @@ private fun SubtitleLiftEffect(
     val latestOnSubtitleLiftChanged by rememberUpdatedState(onSubtitleLiftChanged)
     val subtitleCueState by viewModel.controller.subtitleCueTracker.state.collectAsState()
     val prescannedSubtitleTexts by viewModel.controller.subtitleCueTracker.prescannedTexts.collectAsState()
-    // Dublaj TTS: ekranda görünen altyazı metnini seslendir.
-    LaunchedEffect(subtitleCueState.version) {
-        if (subtitleCueState.visible) {
-            com.nuvio.tv.ui.screens.player.dublaj.DublajTts.onText(subtitleCueState.text)
-        }
-    }
     val styledSubtitleTypeface = rememberSubtitleTypeface(renderedSubtitleStyle.fontId)
     val measuredSubtitleTextMetrics = remember(
         subtitleTextMetrics,

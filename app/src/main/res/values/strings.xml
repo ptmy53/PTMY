@@ -1,4 +1,4 @@
-﻿<resources>
+<resources>
     <string name="app_name">PTMY</string>
     <string name="tv_channel_continue_watching">Continue Watching</string>
     <string name="type_movie">Movie</string>
@@ -3662,7 +3662,7 @@
     </plurals>
     <string name="dublaj_section_title">Dubbing</string>
     <string name="dublaj_gemini_key_row_title">Gemini API key</string>
-    <string name="dublaj_gemini_key_row_subtitle">Used for live dubbing and Gemini TTS</string>
+    <string name="dublaj_gemini_key_row_subtitle">Used for Gemini subtitle translation</string>
     <string name="dublaj_gemini_key_not_set">Not set</string>
     <string name="dublaj_gemini_key_title">Gemini API key</string>
     <string name="dublaj_gemini_key_subtitle">Paste the key from Google AI Studio (aistudio.google.com/apikey)</string>

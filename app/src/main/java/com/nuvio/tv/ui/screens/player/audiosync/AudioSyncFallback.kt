@@ -326,7 +326,6 @@ internal class AudioSyncFallback private constructor(
         settingsJob?.cancel()
         player?.removeListener(trackListener)
         AudioSyncTaps.detach(controller)
-        com.nuvio.tv.ui.screens.player.dublaj.DublajTaps.release()
         controller.release()
     }
 

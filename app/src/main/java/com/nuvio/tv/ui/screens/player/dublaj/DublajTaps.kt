@@ -72,7 +72,7 @@ object DublajTaps {
 
     fun wrap(context: Context, sink: AudioSink): AudioSink {
         DublajTts.init(context)
-        val enabled = DublajConfig.enabled(context)
+        val enabled = DublajConfig.enabled(context) && DublajConfig.liveEnabled(context)
         val mode = DublajConfig.mode(context)
         // TTS modunda canlı ses yakalama kullanılmaz; altyazı olayları DublajTts'e gider.
         if (!enabled || mode != DublajConfig.MODE_LIVE) return sink

@@ -182,12 +182,19 @@ object DublajSubtitleTranslator {
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         return try {
-            client.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    Log.w(TAG, "Gemini($model) HTTP ${response.code}")
-                    return null
-                }
-                val responseText = response.body?.string() ?: return null
+            var response = client.newCall(request).execute()
+            if (!response.isSuccessful && response.code == 429) {
+                Log.w(TAG, "Gemini($model) 429, 60 sn bekliyor")
+                Thread.sleep(60_000)
+                response.close()
+                response = client.newCall(request).execute()
+            }
+            if (!response.isSuccessful) {
+                Log.w(TAG, "Gemini($model) HTTP ${response.code}")
+                return null
+            }
+            response.use { resp ->
+                val responseText = resp.body?.string() ?: return null
                 val parts = JSONObject(responseText).optJSONArray("candidates")
                     ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
                     ?: return null

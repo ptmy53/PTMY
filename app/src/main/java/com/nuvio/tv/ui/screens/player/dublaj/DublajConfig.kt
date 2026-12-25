@@ -52,12 +52,19 @@ object DublajConfig {
     fun dubVolume(context: Context): Int = prefs(context).getInt(KEY_DUB_VOLUME, 85)
     fun originalVolume(context: Context): Int = prefs(context).getInt(KEY_ORIGINAL_VOLUME, 100)
 
+    const val KEY_LIVE_ENABLED = "live_enabled"
+    fun liveEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_LIVE_ENABLED, true)
+
     fun save(context: Context, key: String, value: String) {
         prefs(context).edit().putString(key, value).apply()
     }
 
     fun save(context: Context, key: String, value: Int) {
         prefs(context).edit().putInt(key, value).apply()
+    }
+
+    fun save(context: Context, key: String, value: Boolean) {
+        prefs(context).edit().putBoolean(key, value).apply()
     }
 
     val MODES = listOf(MODE_LIVE, MODE_TTS, MODE_TTS_GEMINI)

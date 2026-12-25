@@ -17,13 +17,14 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import com.nuvio.tv.core.dub.DubAutoSettings
+import com.nuvio.tv.ui.screens.player.dublaj.DublajConfig
 import com.nuvio.tv.data.local.InternalPlayerEngine
 import com.nuvio.tv.domain.model.ExternalAudio
 import java.lang.ref.WeakReference
 
 /**
- * Ses men├╝s├╝ndeki dublaj sat─▒rlar─▒n─▒n oynat─▒c─▒ya k├Âpr├╝s├╝. En son olu┼şturulan
- * [PlayerRuntimeController] kendini buraya ba─şlar (bkz. append/PlayerRuntimeController.members.txt).
+ * Ses menüsündeki dublaj satırlarının oynatıcıya bağlı. En son oluşturulan
+ * [PlayerRuntimeController] kendisi buraya başlar (bkz. append/PlayerRuntimeController.members.txt).
  */
 internal object DubUi {
     private var ref: WeakReference<PlayerRuntimeController>? = null
@@ -35,15 +36,16 @@ internal object DubUi {
     val controller: PlayerRuntimeController? get() = ref?.get()
 }
 
-/** Ses men├╝s├╝ne eklenen iki sat─▒r: "T├╝rk├ğe dublaj ara" ve "Dublaj─▒ otomatik senkronla" (+ anahtarlar─▒). */
+/** Ses menüsüne eklenen satırlar: "Türkçe dublaj ara", "Dublaj otomatik senkronla" ve "Gemini Live kapat" (+ anahtarlar). */
 @Composable
 internal fun DubAudioRows(rightFocusRequester: FocusRequester) {
     val context = LocalContext.current
     var autoSearch by remember { mutableStateOf(DubAutoSettings.isAutoSearchEnabled(context)) }
     var autoSync by remember { mutableStateOf(DubAutoSettings.isAutoSyncEnabled(context)) }
+    var liveEnabled by remember { mutableStateOf(DublajConfig.liveEnabled(context)) }
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         DubActionRow(
-            label = "T├╝rk├ğe dublaj ara",
+            label = "Türkçe dublaj ara",
             icon = Icons.Default.Search,
             onClick = {
                 DubUi.controller?.let {
@@ -59,7 +61,7 @@ internal fun DubAudioRows(rightFocusRequester: FocusRequester) {
             rightFocusRequester = rightFocusRequester
         )
         DubActionRow(
-            label = "Dublaj─▒ otomatik senkronla",
+            label = "Dublaj otomatik senkronla",
             icon = Icons.Default.Refresh,
             onClick = {
                 DubUi.controller?.let {
@@ -74,10 +76,22 @@ internal fun DubAudioRows(rightFocusRequester: FocusRequester) {
             },
             rightFocusRequester = rightFocusRequester
         )
+        DubActionRow(
+            label = "Gemini Live kapat",
+            icon = Icons.Default.Refresh,
+            onClick = {
+            },
+            switchChecked = liveEnabled,
+            onSwitchChange = {
+                liveEnabled = it
+                DublajConfig.save(context, DublajConfig.KEY_LIVE_ENABLED, it)
+            },
+            rightFocusRequester = rightFocusRequester
+        )
     }
 }
 
-/** Dublaj varsa oynat─▒c─▒y─▒ ExoPlayer'a zorlar (harici ses yaln─▒zca MergingMediaSource ile birle┼şir). */
+/** Dublaj varsa oynatıcıyı ExoPlayer'a zorlar (harici ses yalnızca MergingMediaSource ile birleştirir). */
 internal fun PlayerRuntimeController.dubForceExoEngine(engine: InternalPlayerEngine): InternalPlayerEngine {
     var result = engine
     if (streamExternalAudios.isNotEmpty() && result != InternalPlayerEngine.EXOPLAYER) {
@@ -88,7 +102,7 @@ internal fun PlayerRuntimeController.dubForceExoEngine(engine: InternalPlayerEng
     return result
 }
 
-/** ─░lk STATE_READY'de bir kez dublaj aramas─▒n─▒ ba┼şlat─▒r. */
+/** İlk STATE_READY'de bir kez dublaj aramasını başlatır. */
 internal fun PlayerRuntimeController.dubOnPlayerReady() {
     if (!dubAutoSearchStarted) {
         dubAutoSearchStarted = true
@@ -97,12 +111,11 @@ internal fun PlayerRuntimeController.dubOnPlayerReady() {
 }
 
 /**
- * MergingMediaPeriod grup kimliklerinin ba┼ş─▒na alt kaynak s─▒ras─▒n─▒ yazar ("0:", "1:" ÔÇĞ);
- * 0 ana ak─▒┼ş, 1.. harici ses kaynaklar─▒d─▒r.
+ * MergingMediaPeriod grup kimliklerinin başına alt kaynak sırasını yazar ("0:", "1:" ...);
+ * 0 ana akış, 1.. harici ses kaynaklarıdır.
  */
 internal fun PlayerRuntimeController.dubExternalAudioFor(groupId: String?): ExternalAudio? {
     if (streamExternalAudios.isEmpty()) return null
     val child = groupId?.substringBefore(':')?.toIntOrNull() ?: 0
     return if (child >= 1) streamExternalAudios.getOrNull(child - 1) else null
 }
-

@@ -962,7 +962,7 @@
     <string name="sub_appearance_desc">Yazı tipi, renkler, arka plan ve gölge</string>
     <string name="sub_appearance_hint">Metin altyazılarına uygulanır. Stilli ASS ve resim altyazıları özgün görünümlerini korur.</string>
     <string name="sub_preview">Önizleme</string>
-    <string name="sub_preview_text">Her hikâye küçük bir merakla başlar.</string>
+    <string name="sub_preview_text">Her hikayeye katkıda bulunan bir merakla başlar.</string>
     <string name="sub_font">Yazı Tipi</string>
     <string name="sub_font_default">Varsayılan</string>
     <string name="sub_font_serif">Serif</string>
@@ -2114,11 +2114,11 @@
     <string name="next_episode_play">Oynat</string>
     <string name="next_episode_unaired">Yayınlanmadı</string>
     <string name="next_episode_not_aired_yet">Sonraki bölüm henüz yayınlanmadı</string>
-    <string name="still_watching_title">Hâlâ izliyor musun?</string>
+        <string name="still_watching_title">Hala izliyor musun?</string>
     <string name="still_watching_continue">Oynat</string>
     <string name="still_watching_exit">Çık</string>
     <string name="still_watching_countdown">%1$d saniye içinde duruyor</string>
-    <string name="still_watching_setting_title">Hâlâ izliyor musun?</string>
+        <string name="still_watching_setting_title">Hala izliyor musun?</string>
     <string name="still_watching_setting_sub">Art arda otomatik oynatılan bölümlerden sonra sor.</string>
     <string name="still_watching_threshold_title">Bölüm Eşiği</string>
     <string name="still_watching_threshold_sub">Sorulmadan önce otomatik oynatılan bölüm sayısı.</string>

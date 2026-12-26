@@ -87,6 +87,35 @@ class PluginRuntime @Inject constructor(
     @Volatile
     private var compiledCallBytecode: ByteArray? = null
 
+    // Small LRU cache of compiled scraper bytecode keyed by scraper id, validated by code hash.
+    private data class CachedScraperBytecode(val codeHash: Int, val bytecode: ByteArray)
+    private val scraperBytecodeCache = object : LinkedHashMap<String, CachedScraperBytecode>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedScraperBytecode>?): Boolean = size > 64
+    }
+
+    private fun getCompiledScraperBytecode(
+        qjs: com.dokar.quickjs.QuickJs,
+        scraperId: String,
+        codeHash: Int,
+        wrappedCode: String
+    ): ByteArray? {
+        synchronized(scraperBytecodeCache) {
+            scraperBytecodeCache[scraperId]?.let { cached ->
+                if (cached.codeHash == codeHash) return cached.bytecode
+            }
+        }
+        return try {
+            val bytecode = qjs.compile(wrappedCode, "scraper.js", false)
+            synchronized(scraperBytecodeCache) {
+                scraperBytecodeCache[scraperId] = CachedScraperBytecode(codeHash, bytecode)
+            }
+            bytecode
+        } catch (e: Exception) {
+            Log.w(TAG, "Failed to compile scraper code to bytecode: ${e.message}")
+            null
+        }
+    }
+
     private fun getCompiledCryptoJsBytecode(qjs: com.dokar.quickjs.QuickJs): ByteArray? {
         compiledCryptoJsBytecode?.let { return it }
         synchronized(this) {
@@ -480,7 +509,13 @@ class PluginRuntime @Inject constructor(
                         $code
                     })();
                 """.trimIndent()
-                evaluate<Any?>(wrappedCode)
+                val scraperCodeHash = code.hashCode() * 31 + code.length
+                val cachedScraperBytecode = getCompiledScraperBytecode(this, scraperId, scraperCodeHash, wrappedCode)
+                if (cachedScraperBytecode != null) {
+                    evaluate<Any?>(cachedScraperBytecode)
+                } else {
+                    evaluate<Any?>(wrappedCode)
+                }
 
                 // Call getStreams and capture result
                 function("__get_call_args") {

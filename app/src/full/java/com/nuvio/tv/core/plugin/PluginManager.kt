@@ -55,7 +55,7 @@ private const val TAG = "PluginManager"
 // Scrapers are network-bound, not CPU-bound. Running more concurrently lets slow
 // providers overlap with fast ones instead of batching in groups of 5. OkHttp's
 // dispatcher + the providers' own internal parallelism stay the real bottleneck.
-private const val MAX_CONCURRENT_SCRAPERS = 10
+private const val MAX_CONCURRENT_SCRAPERS = 20
 private const val MAX_RESULT_ITEMS = 150
 private const val MAX_RESPONSE_SIZE = 5 * 1024 * 1024L
 // Outer safety-net timeout for scrapers. The runner now internally caps loadLinks
@@ -761,6 +761,23 @@ class PluginManager @Inject constructor(
     }
 
     /**
+     * Many repositories re-publish the same provider (same manifest name) under
+     * different ids, sometimes recursively. Running every copy wastes time and
+     * network; keep only the first occurrence in run order (preserves favourite
+     * ordering).
+     */
+    private fun dedupeScrapersByName(scrapers: List<ScraperInfo>): List<ScraperInfo> {
+        if (scrapers.size < 2) return scrapers
+        val seen = HashSet<String>(scrapers.size)
+        val result = ArrayList<ScraperInfo>(scrapers.size)
+        for (scraper in scrapers) {
+            val key = scraper.name.trim().lowercase()
+            if (key.isEmpty() || seen.add(key)) result.add(scraper)
+        }
+        return result
+    }
+
+    /**
      * Execute all enabled scrapers for a given media
      */
     suspend fun executeScrapers(
@@ -774,9 +791,11 @@ class PluginManager @Inject constructor(
             return@coroutineScope emptyList()
         }
         
-        val enabledScraperList = scrapersInRunOrder(
-            enabledScrapers.first().filter { it.supportsType(mediaType) },
-            priorityBingeGroup
+        val enabledScraperList = dedupeScrapersByName(
+            scrapersInRunOrder(
+                enabledScrapers.first().filter { it.supportsType(mediaType) },
+                priorityBingeGroup
+            )
         )
         
         if (enabledScraperList.isEmpty()) {
@@ -803,7 +822,7 @@ class PluginManager @Inject constructor(
         val results = enabledScraperList.mapIndexed { index, scraper ->
             async(scraperOrchestrationDispatcher) {
                 if (index > 0) {
-                    kotlinx.coroutines.delay(index * 60L)
+                    kotlinx.coroutines.delay(minOf(index * 60L, 1500L))
                 }
                 executeScraperWithSingleFlight(scraper, tmdbId, mediaType, season, episode)
             }
@@ -840,6 +859,11 @@ class PluginManager @Inject constructor(
             preferredOnly = preferredPluginOnly
         )
         val preferred = plan.preferred
+        val preferredName = preferred?.name?.trim()?.lowercase()
+        val uniqueOthers = dedupeScrapersByName(
+            if (preferredName.isNullOrEmpty()) plan.others
+            else plan.others.filter { it.name.trim().lowercase() != preferredName }
+        )
         if (preferred != null) {
             Log.d(TAG, "Trying preferred plugin first: ${preferred.name}")
             preloadDexExtractors(listOf(preferred))
@@ -856,14 +880,14 @@ class PluginManager @Inject constructor(
                 send(preferred to results)
                 return@channelFlow
             }
-            Log.d(TAG, "Preferred plugin ${preferred.name} returned nothing; running ${plan.others.size} other scrapers")
+            Log.d(TAG, "Preferred plugin ${preferred.name} returned nothing; running ${uniqueOthers.size} other scrapers")
         } else {
-            Log.d(TAG, "Streaming execution of ${plan.others.size} scrapers for $mediaType:$tmdbId")
+            Log.d(TAG, "Streaming execution of ${uniqueOthers.size} scrapers for $mediaType:$tmdbId")
         }
 
-        preloadDexExtractors(plan.others)
+        preloadDexExtractors(uniqueOthers)
         launchPluginScrapers(
-            scrapers = plan.others,
+            scrapers = uniqueOthers,
             tmdbId = tmdbId,
             mediaType = mediaType,
             season = season,
@@ -895,7 +919,7 @@ class PluginManager @Inject constructor(
         scrapers.forEachIndexed { index, scraper ->
             launch(scraperOrchestrationDispatcher) {
                 if (index > 0) {
-                    kotlinx.coroutines.delay(index * 60L)
+                    kotlinx.coroutines.delay(minOf(index * 60L, 1500L))
                 }
                 try {
                     val results = executeScraperWithSingleFlight(scraper, tmdbId, mediaType, season, episode)

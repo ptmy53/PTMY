@@ -3666,4 +3666,9 @@
     <string name="dublaj_gemini_key_not_set">Not set</string>
     <string name="dublaj_gemini_key_title">Gemini API key</string>
     <string name="dublaj_gemini_key_subtitle">Paste the key from Google AI Studio (aistudio.google.com/apikey)</string>
+    <string name="tmdb_api_key_row_title">TMDB API key</string>
+    <string name="tmdb_api_key_row_subtitle">Used for metadata and plugin title resolution</string>
+    <string name="tmdb_api_key_not_set">Not set</string>
+    <string name="tmdb_api_key_title">TMDB API key</string>
+    <string name="tmdb_api_key_subtitle">Paste your TMDB v3 API key (themoviedb.org/settings/api)</string>
 </resources>

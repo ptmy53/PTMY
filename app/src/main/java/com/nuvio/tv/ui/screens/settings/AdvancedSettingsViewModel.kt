@@ -9,6 +9,7 @@ import com.nuvio.tv.data.local.ImagePerformancePreferences
 import com.nuvio.tv.data.local.LayoutPreferenceDataStore
 import com.nuvio.tv.data.local.PlayerSettingsDataStore
 import com.nuvio.tv.data.local.SentrySettingsDataStore
+import com.nuvio.tv.data.local.TmdbSettingsDataStore
 import coil3.SingletonImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -29,7 +30,8 @@ data class AdvancedSettingsUiState(
     val rgb565Enabled: Boolean = true,
     val hardwareBitmapsEnabled: Boolean = false,
     val sentryEnabled: Boolean = true,
-    val usenet: com.nuvio.tv.core.usenet.UsenetConfiguration = com.nuvio.tv.core.usenet.UsenetConfiguration()
+    val usenet: com.nuvio.tv.core.usenet.UsenetConfiguration = com.nuvio.tv.core.usenet.UsenetConfiguration(),
+    val tmdbApiKey: String = ""
 )
 
 sealed class AdvancedSettingsEvent {
@@ -42,6 +44,7 @@ sealed class AdvancedSettingsEvent {
     data class SetRgb565Enabled(val enabled: Boolean) : AdvancedSettingsEvent()
     data class SetHardwareBitmapsEnabled(val enabled: Boolean) : AdvancedSettingsEvent()
     data class SetSentryEnabled(val enabled: Boolean) : AdvancedSettingsEvent()
+    data class SetTmdbApiKey(val apiKey: String) : AdvancedSettingsEvent()
 }
 
 @HiltViewModel
@@ -53,6 +56,7 @@ class AdvancedSettingsViewModel @Inject constructor(
     private val imagePerformancePreferences: ImagePerformancePreferences,
     private val appRestarter: AppRestarter,
     private val usenetSettings: com.nuvio.tv.core.usenet.UsenetSettings,
+    private val tmdbSettingsDataStore: TmdbSettingsDataStore,
     @param:ApplicationContext private val appContext: Context
 ) : ViewModel() {
     private val _uiState = MutableStateFlow(AdvancedSettingsUiState())
@@ -139,6 +143,9 @@ class AdvancedSettingsViewModel @Inject constructor(
                     _uiState.update { it.copy(hardwareBitmapsEnabled = event.enabled) }
                     SingletonImageLoader.get(appContext).memoryCache?.clear()
                 }
+            }
+            is AdvancedSettingsEvent.SetTmdbApiKey -> {
+                viewModelScope.launch { tmdbSettingsDataStore.setApiKey(event.apiKey) }
             }
             is AdvancedSettingsEvent.SetSentryEnabled -> {
                 viewModelScope.launch {

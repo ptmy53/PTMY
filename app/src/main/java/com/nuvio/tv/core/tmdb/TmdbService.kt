@@ -3,6 +3,7 @@ package com.nuvio.tv.core.tmdb
 import android.util.Log
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.data.remote.api.TmdbApi
+import com.nuvio.tv.core.tmdb.TmdbApiKeyProvider
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -14,7 +15,6 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "TmdbService"
-private val TMDB_API_KEY = BuildConfig.TMDB_API_KEY
 
 /**
  * Service to handle TMDB ID conversions and lookups.
@@ -22,7 +22,8 @@ private val TMDB_API_KEY = BuildConfig.TMDB_API_KEY
  */
 @Singleton
 class TmdbService @Inject constructor(
-    private val tmdbApi: TmdbApi
+    private val tmdbApi: TmdbApi,
+    private val tmdbApiKeyProvider: TmdbApiKeyProvider
 ) {
     // Cache: IMDB ID -> TMDB ID (keyed by "$imdbId:$mediaType")
     private val imdbToTmdbCache = ConcurrentHashMap<String, Int>()
@@ -70,7 +71,7 @@ class TmdbService @Inject constructor(
             
             val response = tmdbApi.findByExternalId(
                 externalId = imdbId,
-                apiKey = TMDB_API_KEY,
+                apiKey = tmdbApiKeyProvider.getApiKey(),
                 externalSource = "imdb_id"
             )
             
@@ -150,9 +151,9 @@ class TmdbService @Inject constructor(
             Log.d(TAG, "Looking up IMDB ID for TMDB: $tmdbId (type: $mediaType)")
             
             val response = when (normalizedType) {
-                "movie" -> tmdbApi.getMovieExternalIds(tmdbId, TMDB_API_KEY)
-                "tv", "series" -> tmdbApi.getTvExternalIds(tmdbId, TMDB_API_KEY)
-                else -> tmdbApi.getMovieExternalIds(tmdbId, TMDB_API_KEY)
+                "movie" -> tmdbApi.getMovieExternalIds(tmdbId, tmdbApiKeyProvider.getApiKey())
+                "tv", "series" -> tmdbApi.getTvExternalIds(tmdbId, tmdbApiKeyProvider.getApiKey())
+                else -> tmdbApi.getMovieExternalIds(tmdbId, tmdbApiKeyProvider.getApiKey())
             }
             
             if (!response.isSuccessful) {
@@ -281,7 +282,8 @@ class TmdbService @Inject constructor(
     fun cachedTmdbId(imdbId: String): Int? =
         imdbToTmdbCache["$imdbId:movie"] ?: imdbToTmdbCache["$imdbId:tv"]
 
-    fun apiKey(): String = TMDB_API_KEY
+    fun apiKey(): String = tmdbApiKeyProvider.getApiKeyBlocking()
+    suspend fun apiKeyAsync(): String = tmdbApiKeyProvider.getApiKey()
 
     /**
      * Fetches backdrop and poster URLs from TMDB for the given IMDB ID.
@@ -295,9 +297,9 @@ class TmdbService @Inject constructor(
             runCatching {
                 val isMovie = normalizeMediaType(mediaType) == "movie"
                 val response = if (isMovie)
-                    tmdbApi.getMovieDetails(tmdbId, TMDB_API_KEY)
+                    tmdbApi.getMovieDetails(tmdbId, tmdbApiKeyProvider.getApiKey())
                 else
-                    tmdbApi.getTvDetails(tmdbId, TMDB_API_KEY)
+                    tmdbApi.getTvDetails(tmdbId, tmdbApiKeyProvider.getApiKey())
                 val body = response.body() ?: return@runCatching null
                 TmdbImages(
                     backdropUrl = body.backdropPath?.let { "https://image.tmdb.org/t/p/w1280$it" },

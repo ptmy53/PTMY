@@ -4,6 +4,7 @@ import android.util.Log
 import com.nuvio.tv.BuildConfig
 import com.nuvio.tv.data.remote.api.TmdbAggregateCreditsResponse
 import com.nuvio.tv.data.remote.api.TmdbApi
+import com.nuvio.tv.core.tmdb.TmdbApiKeyProvider
 import com.nuvio.tv.data.remote.api.TmdbCastMember
 import com.nuvio.tv.data.remote.api.TmdbCollectionPart
 import com.nuvio.tv.data.remote.api.TmdbCreditsResponse
@@ -40,7 +41,6 @@ import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 
 private const val TAG = "TmdbMetadataService"
-private val TMDB_API_KEY = BuildConfig.TMDB_API_KEY
 private const val TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US"
 private const val TMDB_SEASON_REQUEST_CONCURRENCY = 4
 private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
@@ -48,12 +48,11 @@ private const val TMDB_TALK_GENRE_ID = 10767
 private val TALK_SHOW_HOST_CHARACTER_REGEX = Regex("\\b(co-?)?host(s|ess)?\\b", RegexOption.IGNORE_CASE)
 
 @Singleton
-class TmdbMetadataService(
+class TmdbMetadataService @Inject constructor(
     private val tmdbApi: TmdbApi,
-    private val ioDispatcher: CoroutineDispatcher
+    private val tmdbApiKeyProvider: TmdbApiKeyProvider
 ) {
-    @Inject
-    constructor(tmdbApi: TmdbApi) : this(tmdbApi, Dispatchers.IO)
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 
     // In-memory caches
     private val enrichmentCache = ConcurrentHashMap<String, TmdbEnrichment>()
@@ -105,33 +104,33 @@ class TmdbMetadataService(
                 val (details, credits, images, ageRating, altTitles, trailers) = coroutineScope {
                     val detailsDeferred = async {
                         when (tmdbType) {
-                            "tv" -> tmdbApi.getTvDetails(numericId, TMDB_API_KEY, normalizedLanguage)
-                            else -> tmdbApi.getMovieDetails(numericId, TMDB_API_KEY, normalizedLanguage)
+                            "tv" -> tmdbApi.getTvDetails(numericId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage)
+                            else -> tmdbApi.getMovieDetails(numericId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage)
                         }.body()
                     }
                     val creditsDeferred = async {
                         when (tmdbType) {
                             "tv" -> {
-                                val aggregate = tmdbApi.getTvAggregateCredits(numericId, TMDB_API_KEY, normalizedLanguage).body()
+                                val aggregate = tmdbApi.getTvAggregateCredits(numericId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
                                 aggregate?.let { mapAggregateCreditsToStandard(it) }
                             }
-                            else -> tmdbApi.getMovieCredits(numericId, TMDB_API_KEY, normalizedLanguage).body()
+                            else -> tmdbApi.getMovieCredits(numericId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
                         }
                     }
                     val imagesDeferred = async {
                         when (tmdbType) {
-                            "tv" -> tmdbApi.getTvImages(numericId, TMDB_API_KEY, includeImageLanguage)
-                            else -> tmdbApi.getMovieImages(numericId, TMDB_API_KEY, includeImageLanguage)
+                            "tv" -> tmdbApi.getTvImages(numericId, tmdbApiKeyProvider.getApiKey(), includeImageLanguage)
+                            else -> tmdbApi.getMovieImages(numericId, tmdbApiKeyProvider.getApiKey(), includeImageLanguage)
                         }.body()
                     }
                     val ageRatingDeferred = async {
                         when (tmdbType) {
                             "tv" -> {
-                                val ratings = tmdbApi.getTvContentRatings(numericId, TMDB_API_KEY).body()?.results.orEmpty()
+                                val ratings = tmdbApi.getTvContentRatings(numericId, tmdbApiKeyProvider.getApiKey()).body()?.results.orEmpty()
                                 selectTvAgeRating(ratings, normalizedLanguage)
                             }
                             else -> {
-                                val releases = tmdbApi.getMovieReleaseDates(numericId, TMDB_API_KEY).body()?.results.orEmpty()
+                                val releases = tmdbApi.getMovieReleaseDates(numericId, tmdbApiKeyProvider.getApiKey()).body()?.results.orEmpty()
                                 selectMovieAgeRating(releases, normalizedLanguage)
                             }
                         }
@@ -139,8 +138,8 @@ class TmdbMetadataService(
                     val altTitlesDeferred = async {
                         runCatching {
                             val resp = when (tmdbType) {
-                                "tv" -> tmdbApi.getTvAlternativeTitles(numericId, TMDB_API_KEY).body()
-                                else -> tmdbApi.getMovieAlternativeTitles(numericId, TMDB_API_KEY).body()
+                                "tv" -> tmdbApi.getTvAlternativeTitles(numericId, tmdbApiKeyProvider.getApiKey()).body()
+                                else -> tmdbApi.getMovieAlternativeTitles(numericId, tmdbApiKeyProvider.getApiKey()).body()
                             }
                             (resp?.movieTitles ?: resp?.tvTitles).orEmpty()
                                 .mapNotNull { it.title?.trim()?.takeIf(String::isNotBlank) }
@@ -188,11 +187,11 @@ class TmdbMetadataService(
                 val englishFallbackNames = if (needsCastEnglishFallback) {
                     runCatching {
                         val englishCredits = when (tmdbType) {
-                            "tv" -> tmdbApi.getTvAggregateCredits(numericId, TMDB_API_KEY, "en-US").body()?.let { mapAggregateCreditsToStandard(it) }
-                            else -> tmdbApi.getMovieCredits(numericId, TMDB_API_KEY, "en-US").body()
+                            "tv" -> tmdbApi.getTvAggregateCredits(numericId, tmdbApiKeyProvider.getApiKey(), "en-US").body()?.let { mapAggregateCreditsToStandard(it) }
+                            else -> tmdbApi.getMovieCredits(numericId, tmdbApiKeyProvider.getApiKey(), "en-US").body()
                         }
                         val englishTvDetails = if (tmdbType == "tv" && !details?.createdBy.isNullOrEmpty()) {
-                            tmdbApi.getTvDetails(numericId, TMDB_API_KEY, "en-US").body()
+                            tmdbApi.getTvDetails(numericId, tmdbApiKeyProvider.getApiKey(), "en-US").body()
                         } else null
 
                         buildMap<Int, String> {
@@ -263,8 +262,8 @@ class TmdbMetadataService(
                 ) {
                     val englishTitle = runCatching {
                         when (tmdbType) {
-                            "tv" -> tmdbApi.getTvDetails(numericId, TMDB_API_KEY, "en").body()
-                            else -> tmdbApi.getMovieDetails(numericId, TMDB_API_KEY, "en").body()
+                            "tv" -> tmdbApi.getTvDetails(numericId, tmdbApiKeyProvider.getApiKey(), "en").body()
+                            else -> tmdbApi.getMovieDetails(numericId, tmdbApiKeyProvider.getApiKey(), "en").body()
                         }?.let { englishDetails ->
                             (englishDetails.title ?: englishDetails.name)
                                 ?.trim()
@@ -520,14 +519,14 @@ class TmdbMetadataService(
     ): List<MetaTrailer> {
         val localizedResults = when (tmdbType) {
             "tv" -> runCatching {
-                tmdbApi.getTvVideos(tmdbId, TMDB_API_KEY, preferredLanguage).body()?.results.orEmpty()
+                tmdbApi.getTvVideos(tmdbId, tmdbApiKeyProvider.getApiKey(), preferredLanguage).body()?.results.orEmpty()
             }.getOrElse {
                 Log.w(TAG, "Failed to fetch localized TV trailers for $tmdbId: ${it.message}")
                 emptyList()
             }
 
             else -> runCatching {
-                tmdbApi.getMovieVideos(tmdbId, TMDB_API_KEY, preferredLanguage).body()?.results.orEmpty()
+                tmdbApi.getMovieVideos(tmdbId, tmdbApiKeyProvider.getApiKey(), preferredLanguage).body()?.results.orEmpty()
             }.getOrElse {
                 Log.w(TAG, "Failed to fetch localized movie trailers for $tmdbId: ${it.message}")
                 emptyList()
@@ -542,7 +541,7 @@ class TmdbMetadataService(
         } else {
             val fallbackResults = when (tmdbType) {
                 "tv" -> runCatching {
-                    tmdbApi.getTvVideos(tmdbId, TMDB_API_KEY, TMDB_TRAILER_FALLBACK_LANGUAGE)
+                    tmdbApi.getTvVideos(tmdbId, tmdbApiKeyProvider.getApiKey(), TMDB_TRAILER_FALLBACK_LANGUAGE)
                         .body()?.results.orEmpty()
                 }.getOrElse {
                     Log.w(TAG, "Failed to fetch fallback TV trailers for $tmdbId: ${it.message}")
@@ -550,7 +549,7 @@ class TmdbMetadataService(
                 }
 
                 else -> runCatching {
-                    tmdbApi.getMovieVideos(tmdbId, TMDB_API_KEY, TMDB_TRAILER_FALLBACK_LANGUAGE)
+                    tmdbApi.getMovieVideos(tmdbId, tmdbApiKeyProvider.getApiKey(), TMDB_TRAILER_FALLBACK_LANGUAGE)
                         .body()?.results.orEmpty()
                 }.getOrElse {
                     Log.w(TAG, "Failed to fetch fallback movie trailers for $tmdbId: ${it.message}")
@@ -622,7 +621,7 @@ class TmdbMetadataService(
                                 val response = tmdbApi.getTvSeasonDetails(
                                     numericId,
                                     season,
-                                    TMDB_API_KEY,
+                                    tmdbApiKeyProvider.getApiKey(),
                                     normalizedLanguage
                                 )
                                 val body = response.body()
@@ -687,8 +686,8 @@ class TmdbMetadataService(
 
         try {
             val recommendations = when (tmdbType) {
-                "tv" -> tmdbApi.getTvRecommendations(numericId, TMDB_API_KEY, normalizedLanguage).body()
-                else -> tmdbApi.getMovieRecommendations(numericId, TMDB_API_KEY, normalizedLanguage).body()
+                "tv" -> tmdbApi.getTvRecommendations(numericId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
+                else -> tmdbApi.getMovieRecommendations(numericId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
             }
 
             val rawResults = recommendations?.results
@@ -732,8 +731,8 @@ class TmdbMetadataService(
 
                         val localizedBackdropPath = runCatching {
                             when (recTmdbType) {
-                                "tv" -> tmdbApi.getTvImages(rec.id, TMDB_API_KEY, includeImageLanguage).body()
-                                else -> tmdbApi.getMovieImages(rec.id, TMDB_API_KEY, includeImageLanguage).body()
+                                "tv" -> tmdbApi.getTvImages(rec.id, tmdbApiKeyProvider.getApiKey(), includeImageLanguage).body()
+                                else -> tmdbApi.getMovieImages(rec.id, tmdbApiKeyProvider.getApiKey(), includeImageLanguage).body()
                             }
                         }.getOrNull()?.let { images ->
                             selectBestLocalizedImagePath(
@@ -749,7 +748,7 @@ class TmdbMetadataService(
                             val startYear = rec.firstAirDate.yearPart()
                             if (startYear != null) {
                                 val tvDetails = runCatching {
-                                    tmdbApi.getTvDetails(rec.id, TMDB_API_KEY, normalizedLanguage).body()
+                                    tmdbApi.getTvDetails(rec.id, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
                                 }.getOrNull()
                                 val status = tvDetails?.status
                                 val endYear = tvDetails?.lastAirDate.yearPart()
@@ -797,7 +796,7 @@ class TmdbMetadataService(
         collectionCache[cacheKey]?.let { return@withContext it }
 
         try {
-            val collectionResponse = tmdbApi.getCollectionDetails(collectionId, TMDB_API_KEY, normalizedLanguage).body()
+            val collectionResponse = tmdbApi.getCollectionDetails(collectionId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
             val rawParts = collectionResponse?.parts.orEmpty()
             val isCjkLanguage = normalizedLanguage.startsWith("ja") ||
                 normalizedLanguage.startsWith("ko") ||
@@ -811,7 +810,7 @@ class TmdbMetadataService(
                 )
             ) {
                 runCatching {
-                    tmdbApi.getCollectionDetails(collectionId, TMDB_API_KEY, "en").body()
+                    tmdbApi.getCollectionDetails(collectionId, tmdbApiKeyProvider.getApiKey(), "en").body()
                 }.getOrNull()
             } else {
                 null
@@ -845,7 +844,7 @@ class TmdbMetadataService(
                         ) ?: return@async null
 
                         val localizedBackdropPath = runCatching {
-                            tmdbApi.getMovieImages(part.id, TMDB_API_KEY, includeImageLanguage).body()
+                            tmdbApi.getMovieImages(part.id, tmdbApiKeyProvider.getApiKey(), includeImageLanguage).body()
                         }.getOrNull()?.let { images ->
                             selectBestLocalizedImagePath(
                                 images = images.backdrops.orEmpty(),
@@ -963,7 +962,7 @@ class TmdbMetadataService(
         val header = try {
             when (entityKind) {
                 TmdbEntityKind.COMPANY -> {
-                    val body = tmdbApi.getCompanyDetails(entityId, TMDB_API_KEY).body()
+                    val body = tmdbApi.getCompanyDetails(entityId, tmdbApiKeyProvider.getApiKey()).body()
                     if (body == null) {
                         null
                     } else {
@@ -982,7 +981,7 @@ class TmdbMetadataService(
                 }
 
                 TmdbEntityKind.NETWORK -> {
-                    val body = tmdbApi.getNetworkDetails(entityId, TMDB_API_KEY).body()
+                    val body = tmdbApi.getNetworkDetails(entityId, tmdbApiKeyProvider.getApiKey()).body()
                     if (body == null) {
                         null
                     } else {
@@ -1047,7 +1046,7 @@ class TmdbMetadataService(
             suspend fun loadDiscover(requestLanguage: String) = when (mediaType) {
                 TmdbEntityMediaType.MOVIE -> {
                     tmdbApi.discoverMovies(
-                        apiKey = TMDB_API_KEY,
+                        apiKey = tmdbApiKeyProvider.getApiKey(),
                         language = requestLanguage,
                         page = page,
                         sortBy = movieSortBy(railType),
@@ -1059,7 +1058,7 @@ class TmdbMetadataService(
 
                 TmdbEntityMediaType.TV -> {
                     tmdbApi.discoverTv(
-                        apiKey = TMDB_API_KEY,
+                        apiKey = tmdbApiKeyProvider.getApiKey(),
                         language = requestLanguage,
                         page = page,
                         sortBy = tvSortBy(railType),
@@ -1301,10 +1300,10 @@ class TmdbMetadataService(
             try {
                 val (person, credits) = coroutineScope {
                     val personDeferred = async {
-                        tmdbApi.getPersonDetails(personId, TMDB_API_KEY, normalizedLanguage).body()
+                        tmdbApi.getPersonDetails(personId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
                     }
                     val creditsDeferred = async {
-                        tmdbApi.getPersonCombinedCredits(personId, TMDB_API_KEY, normalizedLanguage).body()
+                        tmdbApi.getPersonCombinedCredits(personId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
                     }
                     Pair(personDeferred.await(), creditsDeferred.await())
                 }
@@ -1326,7 +1325,7 @@ class TmdbMetadataService(
                         val englishPersonDeferred = async {
                             if (shouldFetchEnglishPerson) {
                                 runCatching {
-                                    tmdbApi.getPersonDetails(personId, TMDB_API_KEY, "en").body()
+                                    tmdbApi.getPersonDetails(personId, tmdbApiKeyProvider.getApiKey(), "en").body()
                                 }.getOrNull()
                             } else {
                                 null
@@ -1335,7 +1334,7 @@ class TmdbMetadataService(
                         val englishCreditsDeferred = async {
                             if (shouldFetchEnglishCredits) {
                                 runCatching {
-                                    tmdbApi.getPersonCombinedCredits(personId, TMDB_API_KEY, "en").body()
+                                    tmdbApi.getPersonCombinedCredits(personId, tmdbApiKeyProvider.getApiKey(), "en").body()
                                 }.getOrNull()
                             } else {
                                 null

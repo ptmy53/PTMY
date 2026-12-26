@@ -206,6 +206,7 @@ fun AdvancedSettingsContent(
         mutableStateOf(com.nuvio.tv.ui.screens.player.dublaj.DublajConfig.apiKey(context))
     }
     var showGeminiKeyDialog by remember { mutableStateOf(false) }
+    var showTmdbKeyDialog by remember { mutableStateOf(false) }
 
     val scope = rememberCoroutineScope()
     val unknownError = stringResource(R.string.error_unknown)
@@ -825,6 +826,16 @@ fun AdvancedSettingsContent(
                     },
                     onClick = { showGeminiKeyDialog = true }
                 )
+                SettingsActionRow(
+                    title = stringResource(R.string.tmdb_api_key_row_title),
+                    subtitle = stringResource(R.string.tmdb_api_key_row_subtitle),
+                    value = if (uiState.tmdbApiKey.isBlank()) {
+                        stringResource(R.string.tmdb_api_key_not_set)
+                    } else {
+                        "•••• " + uiState.tmdbApiKey.takeLast(4)
+                    },
+                    onClick = { showTmdbKeyDialog = true }
+                )
             }
         }
 
@@ -919,6 +930,17 @@ fun AdvancedSettingsContent(
                 showGeminiKeyDialog = false
             },
             onDismiss = { showGeminiKeyDialog = false }
+        )
+    }
+
+    if (showTmdbKeyDialog) {
+        TmdbApiKeyDialog(
+            initialKey = uiState.tmdbApiKey,
+            onConfirm = { newKey ->
+                viewModel.onEvent(AdvancedSettingsEvent.SetTmdbApiKey(newKey))
+                showTmdbKeyDialog = false
+            },
+            onDismiss = { showTmdbKeyDialog = false }
         )
     }
 }

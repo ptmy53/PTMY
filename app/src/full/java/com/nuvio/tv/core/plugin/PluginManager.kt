@@ -55,7 +55,10 @@ private const val TAG = "PluginManager"
 // Scrapers are network-bound, not CPU-bound. Running more concurrently lets slow
 // providers overlap with fast ones instead of batching in groups of 5. OkHttp's
 // dispatcher + the providers' own internal parallelism stay the real bottleneck.
-private const val MAX_CONCURRENT_SCRAPERS = 20
+private const val MAX_CONCURRENT_SCRAPERS = 16
+// QuickJS throws RangeError on deep JS recursion; formatting that error needs headroom
+// beyond the default Java thread stack, otherwise a runaway plugin segfaults the app.
+private const val PLUGIN_WORKER_STACK_BYTES = 4L * 1024 * 1024
 private const val MAX_RESULT_ITEMS = 150
 private const val MAX_RESPONSE_SIZE = 5 * 1024 * 1024L
 // Outer safety-net timeout for scrapers. The runner now internally caps loadLinks
@@ -221,10 +224,15 @@ class PluginManager @Inject constructor(
     @OptIn(ExperimentalCoroutinesApi::class)
     private val pluginDispatcher: CoroutineDispatcher =
         Executors.newFixedThreadPool(MAX_CONCURRENT_SCRAPERS) { runnable ->
-            Thread({
-                android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
-                runnable.run()
-            }, "plugin-worker").apply {
+            Thread(
+                null,
+                Runnable {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                    runnable.run()
+                },
+                "plugin-worker",
+                PLUGIN_WORKER_STACK_BYTES
+            ).apply {
                 isDaemon = true
             }
         }.asCoroutineDispatcher()

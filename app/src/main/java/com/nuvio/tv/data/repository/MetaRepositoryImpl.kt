@@ -196,46 +196,55 @@ class MetaRepositoryImpl @Inject constructor(
                 )
             }
         }
-        val effectiveType = advertisedType ?: requestedType
-
-        val cacheKey = addonMetaCacheKey(addonBaseUrl, effectiveType, id)
+        val candidateTypes = buildList {
+            val primary = advertisedType ?: requestedType
+            add(primary)
+            probeTypes.forEach { if (!contains(it)) add(it) }
+            if (!contains(requestedType)) add(requestedType)
+        }
 
         emit(NetworkResult.Loading)
 
-        val url = buildMetaUrl(addonBaseUrl, effectiveType, id)
-        val deferred = inFlightMeta.getOrPut(cacheKey) {
-            repositoryScope.async {
-                try {
-                    val response = api.getMeta(url)
-                    if (response.isSuccessful) {
-                        val metaDto = response.body()?.meta ?: return@async null
-                        val meta = metaDto.toDomain(context.getString(R.string.episodes_episode))
-                        val ttlMs = parseMaxAgeMs(response.headers()["Cache-Control"])
-                        val cached = CachedMeta(meta, System.currentTimeMillis() + ttlMs)
-                        metaCache[cacheKey] = cached
-                        addonMetaCache[metaLookupCacheKey(requestedType, id)] = cached
-                        meta
-                    } else {
+        var resolvedMeta: Meta? = null
+        for (candidateType in candidateTypes) {
+            val cacheKey = addonMetaCacheKey(addonBaseUrl, candidateType, id)
+            val deferred = inFlightMeta.getOrPut(cacheKey) {
+                repositoryScope.async {
+                    try {
+                        val url = buildMetaUrl(addonBaseUrl, candidateType, id)
+                        val response = api.getMeta(url)
+                        if (response.isSuccessful) {
+                            val metaDto = response.body()?.meta ?: return@async null
+                            val meta = metaDto.toDomain(context.getString(R.string.episodes_episode))
+                            val ttlMs = parseMaxAgeMs(response.headers()["Cache-Control"])
+                            val cached = CachedMeta(meta, System.currentTimeMillis() + ttlMs)
+                            metaCache[cacheKey] = cached
+                            addonMetaCache[metaLookupCacheKey(requestedType, id)] = cached
+                            addonMetaCache[metaLookupCacheKey(candidateType, id)] = cached
+                            meta
+                        } else {
+                            Log.w(TAG, "getMeta miss url=$url code=${response.code()}")
+                            null
+                        }
+                    } catch (e: kotlinx.coroutines.CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        Log.w(TAG, "getMeta failed addon=$addonBaseUrl type=$candidateType id=$id: ${e.message}")
                         null
+                    } finally {
+                        inFlightMeta.remove(cacheKey)
                     }
-                } catch (e: kotlinx.coroutines.CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    Log.w(TAG, "getMeta failed for $url: ${e.message}")
-                    null
-                } finally {
-                    inFlightMeta.remove(cacheKey)
                 }
             }
+            val meta = deferred.await()
+            if (meta != null) { resolvedMeta = meta; break }
         }
 
-        val meta = deferred.await()
-        if (meta != null) {
-            emit(NetworkResult.Success(meta))
+        if (resolvedMeta != null) {
+            emit(NetworkResult.Success(resolvedMeta))
         } else {
             emit(NetworkResult.Error(context.getString(R.string.error_meta_not_found)))
-        }
-    }
+        }    }
 
     override fun getMetaFromAllAddons(
         type: String,

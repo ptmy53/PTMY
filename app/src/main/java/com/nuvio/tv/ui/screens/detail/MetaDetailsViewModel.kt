@@ -975,48 +975,58 @@ class MetaDetailsViewModel @Inject constructor(
             ?: return false
         val type = ContentType.fromString(itemType)
         val settings = tmdbSettingsDataStore.settings.first()
-        val enrichment = tmdbMetadataService.fetchEnrichment(
-            tmdbId = tmdbId.toString(),
-            contentType = type,
-            language = settings.language
-        ) ?: return false
-        val meta = Meta(
-            id = itemId,
-            type = type,
-            rawType = itemType,
-            name = enrichment.localizedTitle ?: enrichment.originalTitle
-                ?: context.getString(R.string.detail_tmdb_fallback_title, tmdbId),
-            poster = enrichment.poster,
-            posterShape = com.nuvio.tv.domain.model.PosterShape.POSTER,
-            background = enrichment.backdrop,
-            logo = enrichment.logo,
-            description = enrichment.description,
-            releaseInfo = enrichment.releaseInfo,
-            status = enrichment.status,
-            imdbRating = enrichment.rating?.toFloat(),
-            genres = enrichment.genres,
-            runtime = enrichment.runtimeMinutes?.toString(),
-            director = enrichment.director,
-            writer = enrichment.writer,
-            cast = enrichment.castMembers.map { it.name },
-            castMembers = enrichment.castMembers,
-            videos = emptyList(),
-            productionCompanies = enrichment.productionCompanies,
-            networks = enrichment.networks,
-            ageRating = enrichment.ageRating,
-            country = enrichment.countries?.joinToString(", "),
-            awards = null,
-            language = enrichment.language,
-            links = emptyList(),
-            // Honor the "Disable Trailers in TMDB Enrichment" toggle even on
-            // this synthetic fallback meta (issue #1647). The main enrichment
-            // merge at the bottom of applyMetaWithEnrichment already gates on
-            // settings.useTrailers; without the same gate here, the fallback
-            // path would smuggle TMDB trailers in unconditionally.
-            trailers = if (settings.useTrailers) enrichment.trailers else emptyList()
-        )
-        applyMetaWithEnrichment(meta)
-        return true
+        val hasTmdbKey = com.nuvio.tv.BuildConfig.TMDB_API_KEY.isNotBlank()
+        if (hasTmdbKey) {
+            val enrichment = tmdbMetadataService.fetchEnrichment(
+                tmdbId = tmdbId.toString(),
+                contentType = type,
+                language = settings.language
+            )
+            if (enrichment != null) {
+                val meta = Meta(
+                    id = itemId,
+                    type = type,
+                    rawType = itemType,
+                    name = enrichment.localizedTitle ?: enrichment.originalTitle
+                        ?: context.getString(R.string.detail_tmdb_fallback_title, tmdbId),
+                    poster = enrichment.poster,
+                    posterShape = com.nuvio.tv.domain.model.PosterShape.POSTER,
+                    background = enrichment.backdrop,
+                    logo = enrichment.logo,
+                    description = enrichment.description,
+                    releaseInfo = enrichment.releaseInfo,
+                    status = enrichment.status,
+                    imdbRating = enrichment.rating?.toFloat(),
+                    genres = enrichment.genres,
+                    runtime = enrichment.runtimeMinutes?.toString(),
+                    director = enrichment.director,
+                    writer = enrichment.writer,
+                    cast = enrichment.castMembers.map { it.name },
+                    castMembers = enrichment.castMembers,
+                    videos = emptyList(),
+                    productionCompanies = enrichment.productionCompanies,
+                    networks = enrichment.networks,
+                    ageRating = enrichment.ageRating,
+                    country = enrichment.countries?.joinToString(", "),
+                    awards = null,
+                    language = enrichment.language,
+                    links = emptyList(),
+                    trailers = if (settings.useTrailers) enrichment.trailers else emptyList()
+                )
+                applyMetaWithEnrichment(meta)
+                return true
+            }
+        }
+        // Keyless fallback: resolve via public TMDB Stremio addon (URL+manifest protocol).
+        val publicBase = "https://94c8cb9f702d-tmdb-addon.baby-beamup.club/%7B%22provide_imdbId%22%3A%22true%22%2C%22language%22%3A%22tr-TR%22%7D"
+        val result = metaRepository.getMeta(addonBaseUrl = publicBase, type = itemType, id = itemId)
+            .first { it !is NetworkResult.Loading }
+        return if (result is NetworkResult.Success) {
+            applyMetaWithEnrichment(result.data)
+            true
+        } else {
+            false
+        }
     }
 
     private suspend fun resolveMetaLookupId(itemId: String, itemType: String): String {

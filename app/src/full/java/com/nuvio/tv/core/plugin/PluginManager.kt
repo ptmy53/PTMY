@@ -712,6 +712,16 @@ class PluginManager @Inject constructor(
     /**
      * Toggle plugins globally enabled
      */
+    suspend fun bulkDisableScrapers(scraperIds: Set<String>) =
+        reconcileMutex.withLock {
+            if (scraperIds.isEmpty()) return@withLock
+            val scraperList = dataStore.scrapers.first()
+            val updatedScrapers = scraperList.map { scraper ->
+                if (scraper.id in scraperIds && scraper.enabled) scraper.copy(enabled = false) else scraper
+            }
+            if (updatedScrapers != scraperList) dataStore.saveScrapers(updatedScrapers)
+        }
+
     suspend fun setPluginsEnabled(enabled: Boolean) {
         dataStore.setPluginsEnabled(enabled)
     }

@@ -17,6 +17,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -43,6 +44,32 @@ class PluginViewModel @Inject constructor(
 
     init {
         observePluginData()
+        bulkDisableUnwantedProvidersOnce()
+    }
+
+    private fun bulkDisableUnwantedProvidersOnce() {
+        viewModelScope.launch {
+            val prefs = context.getSharedPreferences("plugin_prefs", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("bulk_disable_asian_indian_anime_v1", false)) return@launch
+            val scrapers = runCatching { pluginManager.scrapers.first() }.getOrDefault(emptyList())
+            val toDisable = scrapers.filter { shouldDisableProvider(it) }.map { it.id }.toSet()
+            if (toDisable.isNotEmpty()) runCatching { pluginManager.bulkDisableScrapers(toDisable) }
+            prefs.edit().putBoolean("bulk_disable_asian_indian_anime_v1", true).apply()
+        }
+    }
+
+    private fun shouldDisableProvider(s: com.nuvio.tv.domain.model.ScraperInfo): Boolean {
+        val langs = s.contentLanguage.map { it.lowercase().trim() }.toSet()
+        val types = s.supportedTypes.map { it.lowercase().trim() }.toSet()
+        val isAnime = "anime" in types
+        val indian = setOf("hi","hin","hindi","ta","tam","tamil","te","tel","telugu","ml","mal","malayalam","kn","kan","kannada","bn","ben","bengali","mr","marathi","pa","punjabi","gu","gujarati","ur","urdu","bho","bhojpuri")
+        val asian = setOf("ko","kr","zh","cn","tw","th","id","ms","vi","tl","fil","ph","km","ja","jp","jpn")
+        val isIndian = langs.any { it in indian }
+        val isAsianLang = langs.any { it in asian }
+        val isAsianSeries = isAsianLang && !isAnime
+        val isTrOnly = langs.isNotEmpty() && langs.all { it == "tr" }
+        if (isTrOnly) return false
+        return isAnime || isIndian || isAsianSeries
     }
 
     private fun observePluginData() {

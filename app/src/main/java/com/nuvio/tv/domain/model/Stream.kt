@@ -366,9 +366,31 @@ internal fun List<AddonStreams>.flattenInSearchOrder(): List<Stream> {
     val sortedUsenet = streams.filter { it.builtInUsenetRank != null }
         .sortedBy { it.builtInUsenetRank }
         .iterator()
-    if (!sortedUsenet.hasNext()) return streams
-    return streams.map { if (it.builtInUsenetRank != null) sortedUsenet.next() else it }
+    val ordered = if (!sortedUsenet.hasNext()) streams else streams.map { if (it.builtInUsenetRank != null) sortedUsenet.next() else it }
+    return ordered.sortedWith(compareByDescending<Stream> { if (it.isTurkishDubbed()) 2 else if (it.isTurkishSubtitled()) 1 else 0 })
 }
 
 private fun String?.isMagnetLink(): Boolean =
     this?.trimStart()?.startsWith("magnet:", ignoreCase = true) == true
+
+fun Stream.isTurkishDubbed(): Boolean {
+    val hay = listOfNotNull(name, title, description).joinToString(" ").lowercase()
+    if (listOf("dublaj", "dublajl", "turkce dublaj", "t\u00fcrk\u00e7e dublaj", "turkish dub", "tr dub", "tr-dub").any { hay.contains(it) }) return true
+    val parsed = clientResolve?.stream?.raw?.parsed
+    val langs = parsed?.languages?.map { it.lowercase() }.orEmpty()
+    val audio = parsed?.audio?.map { it.lowercase() }.orEmpty()
+    val trLang = langs.any { it == "tr" || it == "tur" || it.startsWith("turk") || it.contains("t\u00fcrk") }
+    val audioDub = audio.any { it.contains("dub") || it.contains("dublaj") }
+    return trLang && audioDub
+}
+
+fun Stream.isTurkishSubtitled(): Boolean {
+    val hay = listOfNotNull(name, title, description).joinToString(" ").lowercase()
+    return listOf("altyaz", "turkce altyazi", "t\u00fcrk\u00e7e altyaz", "turkish sub", "tr sub", "tr-sub", "tr altyaz").any { hay.contains(it) }
+}
+
+fun Stream.turkishAudioLabel(): String? = when {
+    isTurkishDubbed() -> "Dublajl\u0131"
+    isTurkishSubtitled() -> "Altyaz\u0131l\u0131"
+    else -> null
+}

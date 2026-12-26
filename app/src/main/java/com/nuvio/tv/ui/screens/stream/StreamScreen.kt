@@ -98,6 +98,7 @@ import com.nuvio.tv.core.streams.StreamBadgePlacement
 import com.nuvio.tv.core.streams.StreamBadgeSettings
 import com.nuvio.tv.data.local.PlayerPreference
 import com.nuvio.tv.domain.model.Stream
+import com.nuvio.tv.domain.model.turkishAudioLabel
 import com.nuvio.tv.ui.components.SourceChipItem
 import com.nuvio.tv.ui.components.SourceChipStatus
 import com.nuvio.tv.ui.components.P2pConsentDialog
@@ -1426,7 +1427,8 @@ private fun StreamCard(
     val unknownStreamLabel = stringResource(R.string.stream_unknown)
     val streamName = remember(stream, unknownStreamLabel) { stream.getDisplayNameOrNull() ?: unknownStreamLabel }
     val streamDescription = remember(stream) { stream.getDisplayDescription() }
-    val hasBadges = stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null) || reserveBadgeSpace
+    val turkishLabel = stream.turkishAudioLabel()
+    val hasBadges = stream.badges.isNotEmpty() || turkishLabel != null || (showFileSizeBadges && stream.behaviorHints?.videoSize != null) || reserveBadgeSpace
     val cardShape = RoundedCornerShape(NuvioTheme.radii.md)
 
     var isFocused by remember { mutableStateOf(false) }
@@ -1492,9 +1494,12 @@ private fun StreamCard(
                 verticalArrangement = Arrangement.spacedBy(NuvioTheme.spacing.xs)
             ) {
                 if (hasBadges && badgePlacement == StreamBadgePlacement.TOP) {
-                    if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
+                    if (stream.badges.isNotEmpty() || turkishLabel != null || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
                         StreamBadgeChips(
-                            badges = stream.badges,
+                            badges = run {
+                                val label = stream.turkishAudioLabel()
+                                if (label != null) listOf(com.nuvio.tv.domain.model.StreamBadge(name = label, tagStyle = com.nuvio.tv.domain.model.StreamBadge.STYLE_LABEL, tagColor = "#1A6B4F", textColor = "#FFFFFF")) + stream.badges else stream.badges
+                            },
                             fileSizeBytes = stream.behaviorHints?.videoSize,
                             showFileSizeBadge = showFileSizeBadges,
                             animate = shouldAnimateBadges,
@@ -1543,9 +1548,12 @@ private fun StreamCard(
                 }
 
                 if (hasBadges && badgePlacement == StreamBadgePlacement.BOTTOM) {
-                    if (stream.badges.isNotEmpty() || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
+                    if (stream.badges.isNotEmpty() || turkishLabel != null || (showFileSizeBadges && stream.behaviorHints?.videoSize != null)) {
                         StreamBadgeChips(
-                            badges = stream.badges,
+                            badges = run {
+                                val label = stream.turkishAudioLabel()
+                                if (label != null) listOf(com.nuvio.tv.domain.model.StreamBadge(name = label, tagStyle = com.nuvio.tv.domain.model.StreamBadge.STYLE_LABEL, tagColor = "#1A6B4F", textColor = "#FFFFFF")) + stream.badges else stream.badges
+                            },
                             fileSizeBytes = stream.behaviorHints?.videoSize,
                             showFileSizeBadge = showFileSizeBadges,
                             animate = shouldAnimateBadges,

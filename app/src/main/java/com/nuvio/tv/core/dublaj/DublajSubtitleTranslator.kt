@@ -31,7 +31,13 @@ object DublajSubtitleTranslator {
     private const val OPENSUBTITLES_BASE = "https://opensubtitles-v3.strem.io"
     private const val GEMINI_BASE = "https://generativelanguage.googleapis.com/v1beta/models"
     // Birincil model kotaya takılırsa (429) veya bulunamazsa (404) sıradaki denenir.
-    private val TRANSLATE_MODELS = listOf("gemini-3.5-flash", "gemini-3.5-flash-lite")
+    private val TRANSLATE_MODELS = listOf(
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+        "gemini-2.5-flash",
+        "gemini-2.5-flash-lite",
+        "gemini-2.0-flash"
+    )
     private const val CHUNK_SIZE = 40
 
     private const val PROMPT =
@@ -53,6 +59,13 @@ object DublajSubtitleTranslator {
     private var modelIndex = 0
 
     private data class Cue(val index: Int, val time: String, val text: String)
+
+    private sealed interface GeminiResult {
+        data class Ok(val text: String) : GeminiResult
+        /** 429: quota/rate limit. Tried only briefly so the next model can be used right away. */
+        data object RateLimited : GeminiResult
+        data object Failed : GeminiResult
+    }
 
     fun isConfigured(context: Context): Boolean = DublajConfig.apiKey(context).isNotBlank()
 
@@ -141,30 +154,48 @@ object DublajSubtitleTranslator {
             "${cue.index}|${cue.text.replace('\n', ' ').trim()}"
         }
         val prompt = "$PROMPT\n\n$numbered"
-        val start = modelIndex
-        for (i in start until TRANSLATE_MODELS.size) {
-            val model = TRANSLATE_MODELS[i]
-            val text = callGemini(model, prompt, apiKey)
-            if (text != null) {
-                if (i != modelIndex) modelIndex = i
-                val result = HashMap<Int, String>()
-                for (line in text.lines()) {
-                    val trimmed = line.trim()
-                    if (trimmed.isEmpty()) continue
-                    val sep = trimmed.indexOf('|')
-                    if (sep <= 0) continue
-                    val index = trimmed.substring(0, sep).trim().toIntOrNull() ?: continue
-                    val value = trimmed.substring(sep + 1).trim()
-                    if (value.isNotEmpty()) result[index] = value
+        // Up to two passes: after all models answer 429, wait briefly once and retry.
+        for (pass in 0 until 2) {
+            var anyRateLimited = false
+            for (i in modelIndex until TRANSLATE_MODELS.size) {
+                val model = TRANSLATE_MODELS[i]
+                when (val res = callGemini(model, prompt, apiKey)) {
+                    is GeminiResult.Ok -> {
+                        val result = parseTranslatedLines(res.text)
+                        if (result.isNotEmpty()) {
+                            if (i != modelIndex) modelIndex = i
+                            return result
+                        }
+                    }
+                    GeminiResult.RateLimited -> anyRateLimited = true
+                    GeminiResult.Failed -> Unit
                 }
-                if (result.isNotEmpty()) return result
+            }
+            if (!anyRateLimited) return null
+            if (pass == 0) {
+                Log.w(TAG, "Tüm Gemini modelleri 429; 15 sn sonra tekrar denenecek")
+                Thread.sleep(15_000)
             }
         }
         return null
     }
 
-    /** Tek bir Gemini isteği; başarısızsa null döner (çağıran sıradaki modeli dener). */
-    private fun callGemini(model: String, prompt: String, apiKey: String): String? {
+    private fun parseTranslatedLines(text: String): Map<Int, String> {
+        val result = HashMap<Int, String>()
+        for (line in text.lines()) {
+            val trimmed = line.trim()
+            if (trimmed.isEmpty()) continue
+            val sep = trimmed.indexOf('|')
+            if (sep <= 0) continue
+            val index = trimmed.substring(0, sep).trim().toIntOrNull() ?: continue
+            val value = trimmed.substring(sep + 1).trim()
+            if (value.isNotEmpty()) result[index] = value
+        }
+        return result
+    }
+
+    /** Tek bir Gemini isteği; 429'da beklemeden döner ki çağıran sıradaki modeli hemen denesin. */
+    private fun callGemini(model: String, prompt: String, apiKey: String): GeminiResult {
         val body = JSONObject()
             .put(
                 "contents",
@@ -182,31 +213,29 @@ object DublajSubtitleTranslator {
             .post(body.toString().toRequestBody("application/json".toMediaType()))
             .build()
         return try {
-            var response = client.newCall(request).execute()
-            if (!response.isSuccessful && response.code == 429) {
-                Log.w(TAG, "Gemini($model) 429, 60 sn bekliyor")
-                Thread.sleep(60_000)
-                response.close()
-                response = client.newCall(request).execute()
-            }
-            if (!response.isSuccessful) {
-                Log.w(TAG, "Gemini($model) HTTP ${response.code}")
-                return null
-            }
-            response.use { resp ->
-                val responseText = resp.body?.string() ?: return null
+            client.newCall(request).execute().use { response ->
+                if (response.code == 429) {
+                    Log.w(TAG, "Gemini($model) 429 (kota); sıradaki model denenecek")
+                    return GeminiResult.RateLimited
+                }
+                if (!response.isSuccessful) {
+                    Log.w(TAG, "Gemini($model) HTTP ${response.code}")
+                    return GeminiResult.Failed
+                }
+                val responseText = response.body?.string() ?: return GeminiResult.Failed
                 val parts = JSONObject(responseText).optJSONArray("candidates")
                     ?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts")
-                    ?: return null
-                buildString {
+                    ?: return GeminiResult.Failed
+                val text = buildString {
                     for (i in 0 until parts.length()) {
                         append(parts.optJSONObject(i)?.optString("text").orEmpty())
                     }
                 }
+                if (text.isBlank()) GeminiResult.Failed else GeminiResult.Ok(text)
             }
         } catch (e: Exception) {
             Log.w(TAG, "Gemini($model) isteği başarısız: ${e.message}")
-            null
+            GeminiResult.Failed
         }
     }
 

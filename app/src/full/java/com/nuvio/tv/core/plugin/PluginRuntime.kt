@@ -728,6 +728,29 @@ class PluginRuntime @Inject constructor(
             if (typeof globalThis.self === 'undefined') {
                 globalThis.self = globalThis;
             }
+            if (typeof globalThis.setTimeout === 'undefined') {
+                globalThis.__nuvioTimers = globalThis.__nuvioTimers || { next: 1 };
+                globalThis.setTimeout = function(fn, ms) {
+                    var id = globalThis.__nuvioTimers.next++;
+                    try {
+                        if (typeof fn === 'function') { fn(); }
+                        else if (typeof fn === 'string') { eval(fn); }
+                    } catch (e) { /* swallow timer callback errors */ }
+                    return id;
+                };
+                globalThis.clearTimeout = function(id) { /* no-op */ };
+            }
+            if (typeof globalThis.setInterval === 'undefined') {
+                globalThis.setInterval = function(fn, ms) {
+                    try { if (typeof fn === 'function') { fn(); } } catch (e) {}
+                    return 0;
+                };
+                globalThis.clearInterval = function(id) { /* no-op */ };
+            }
+            if (typeof globalThis.setImmediate === 'undefined') {
+                globalThis.setImmediate = function(fn) { return setTimeout(fn, 0); };
+                globalThis.clearImmediate = function(id) { clearTimeout(id); };
+            }
 
             // Fetch implementation (async)
             function __fetch_bytes_to_base64(bytes) {

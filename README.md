@@ -20,9 +20,14 @@ PTMY, açık kaynak [Nuvio TV](https://github.com/NuvioMedia/NuvioTV) oynatıcı
 
 ### Özellikler
 
-- **Canlı dublaj (Gemini Live Translate)**: Yayın sesini gerçek zamanlı olarak Türkçeye çevirip seslendirir. Kurulum: [DUBLAJ.md](DUBLAJ.md)
+- **Türkçe dublaj önceliği**: Kaynak listesinde Türkçe dublajlı / altyazılı kaynaklar üstte sıralanır; kaynakta "Dublajlı / Altyazılı" etiketi ve boyut gösterilir.
+- **Otomatik Türkçe dublaj arama**: Oynatıcı ses menüsünden "Türkçe dublaj ara" (veya otomatik arama). Uzak dublaj kaynak listesi APK güncellemesi gerekmeden güncellenir; bulunan dublajlar ses parçası olarak eklenir.
+- **Otomatik Türkçe altyazı**: İngilizce altyazıyı Gemini ile Türkçeye çevirir; model kotaya takılırsa yedek modellere geçer.
 - **Altyazı TTS**: Altyazıları cihazın TTS motoruyla seslendirir (anında, kotasız).
 - **Altyazı Gemini**: Altyazıları Gemini TTS ile daha doğal bir sesle seslendirir (kotaya tabi).
+- **TMDB API anahtarı ayarı**: Ayarlar → Gelişmiş bölümünden girilir; cihazda saklanır, repoya yazılmaz. Metadata ve eklenti başlık çözümlemesinde kullanılır.
+- **Hızlı ve kararlı eklenti motoru**: Aynı sağlayıcının kopyaları tekilleştirilir, eklenti JS derlemesi önbelleğe alınır, zamanlayıcılar (setTimeout) ve oynatıcı çökme düzeltmeleri.
+- **Uygulama içi güncelleme**: Güncellemeler `ptmy53/PTMY` GitHub Releases üzerinden denetlenir.
 - Dublaj gecikmesi, dublaj ses seviyesi ve orijinal ses seviyesi ayarları (oynatıcı → ses menüsü).
 - Trakt / Simkl / MDBList ile takip senkronizasyonu.
 - Tema desteği, çoklu profil, Nuvio Sync hesabı ile eşitleme.
@@ -81,9 +86,14 @@ PTMY is a fork of the open-source [Nuvio TV](https://github.com/NuvioMedia/Nuvio
 
 ### Features
 
-- **Live dubbing (Gemini Live Translate)**: translates the broadcast audio into Turkish in real time and speaks it. Setup: [DUBLAJ.md](DUBLAJ.md)
+- **Turkish dubbing priority**: Turkish-dubbed / Turkish-subtitled sources are sorted first in the stream list, with a "Dublajlı / Altyazılı" label and file size.
+- **Automatic Turkish dub search**: "Türkçe dublaj ara" from the player audio menu (or automatic search). The remote dub source list updates without a new APK; found dubs are added as audio tracks.
+- **Automatic Turkish subtitles**: translates English subtitles to Turkish with Gemini; falls back to other models when a model hits its quota.
 - **Subtitle TTS**: reads subtitles with the device TTS engine (instant, no quota).
 - **Subtitle Gemini**: reads subtitles with Gemini TTS for a more natural voice (quota-limited).
+- **TMDB API key setting**: entered from Settings → Advanced; stored on the device, never in the repo. Used for metadata and plugin title resolution.
+- **Fast and stable plugin engine**: duplicate providers are de-duplicated, compiled plugin JS is cached, timers (setTimeout) and player crash fixes.
+- **In-app updates**: update checks use the `ptmy53/PTMY` GitHub Releases.
 - Dubbing delay, dubbing volume and original-audio volume controls (player → audio menu).
 - Tracking sync with Trakt / Simkl / MDBList.
 - Theme support, multiple profiles, Nuvio Sync account sync.

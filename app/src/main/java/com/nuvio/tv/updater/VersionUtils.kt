@@ -52,7 +52,12 @@ internal object VersionUtils {
 
     fun normalize(raw: String?): String {
         if (raw.isNullOrBlank()) return ""
-        return raw.trim().removePrefix("v").removePrefix("V")
+        var s = raw.trim()
+        if (s.startsWith("ptmy", ignoreCase = true)) {
+            s = s.substring(4).trimStart(' ', '-', '_', ':')
+        }
+        s = s.trimStart(' ', '-', '_')
+        return s.removePrefix("v").removePrefix("V")
     }
 
     fun parse(raw: String?): SemanticVersion? {

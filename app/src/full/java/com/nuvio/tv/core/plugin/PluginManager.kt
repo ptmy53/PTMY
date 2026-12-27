@@ -774,13 +774,23 @@ class PluginManager @Inject constructor(
      * network; keep only the first occurrence in run order (preserves favourite
      * ordering).
      */
+    private fun scraperDedupeKey(scraper: ScraperInfo): String {
+        val name = scraper.name.trim().lowercase()
+        return if (name.isEmpty()) "id:${scraper.id}" else "$name|${scraper.version.trim()}"
+    }
+
+    /**
+     * Many repositories re-publish identical copies of the same provider version
+     * (mooncrown even nests its own copies recursively). Run each name+version once.
+     * Different versions of the same provider are all kept so an older working
+     * variant is not lost when a newer one breaks.
+     */
     private fun dedupeScrapersByName(scrapers: List<ScraperInfo>): List<ScraperInfo> {
         if (scrapers.size < 2) return scrapers
         val seen = HashSet<String>(scrapers.size)
         val result = ArrayList<ScraperInfo>(scrapers.size)
         for (scraper in scrapers) {
-            val key = scraper.name.trim().lowercase()
-            if (key.isEmpty() || seen.add(key)) result.add(scraper)
+            if (seen.add(scraperDedupeKey(scraper))) result.add(scraper)
         }
         return result
     }
@@ -867,10 +877,10 @@ class PluginManager @Inject constructor(
             preferredOnly = preferredPluginOnly
         )
         val preferred = plan.preferred
-        val preferredName = preferred?.name?.trim()?.lowercase()
+        val preferredKey = preferred?.let { scraperDedupeKey(it) }
         val uniqueOthers = dedupeScrapersByName(
-            if (preferredName.isNullOrEmpty()) plan.others
-            else plan.others.filter { it.name.trim().lowercase() != preferredName }
+            if (preferredKey.isNullOrEmpty()) plan.others
+            else plan.others.filter { scraperDedupeKey(it) != preferredKey }
         )
         if (preferred != null) {
             Log.d(TAG, "Trying preferred plugin first: ${preferred.name}")

@@ -282,6 +282,7 @@ class PluginRuntime @Inject constructor(
         }
 
         var resultJson = "[]"
+        var resultCaptured = false
         var qjsInstance: Any? = null
 
         // Inherit the caller's dispatcher (the low-priority
@@ -483,6 +484,7 @@ class PluginRuntime @Inject constructor(
                 // Function to capture results - must return null to avoid quickjs conversion issues
                 function("__capture_result") { args ->
                     resultJson = args.getOrNull(0)?.toString() ?: "[]"
+                    resultCaptured = true
                     null
                 }
 
@@ -531,6 +533,24 @@ class PluginRuntime @Inject constructor(
 
                 val callBytecode = getCompiledCallBytecode(this)
                 evaluate<Any?>(callBytecode)
+
+                // Pump JavaScript timers while the plugin promise chain is still pending.
+                // fetch() is synchronous under the hood, so fetch-timeout timers are usually
+                // cleared by the promise callbacks during evaluate(); only genuine delays
+                // (sleeps, Promise.race timeouts) remain here.
+                val pumpDeadline = System.currentTimeMillis() + 30_000L
+                while (!resultCaptured && System.currentTimeMillis() < pumpDeadline) {
+                    val nextDelay = try {
+                        evaluate<Any?>("__nuvioNextTimerDelay()")?.toString()?.toDoubleOrNull()?.toLong() ?: -1L
+                    } catch (e: Exception) {
+                        -1L
+                    }
+                    if (nextDelay < 0L) break
+                    if (nextDelay > 0L) {
+                        try { Thread.sleep(minOf(nextDelay, 200L)) } catch (_: InterruptedException) { break }
+                    }
+                    evaluate<Any?>("__nuvioRunDueTimers()")
+                }
             }
 
             return parseJsonResults(resultJson)
@@ -763,29 +783,66 @@ class PluginRuntime @Inject constructor(
             if (typeof globalThis.self === 'undefined') {
                 globalThis.self = globalThis;
             }
-            if (typeof globalThis.setTimeout === 'undefined') {
-                globalThis.__nuvioTimers = globalThis.__nuvioTimers || { next: 1 };
-                globalThis.setTimeout = function(fn, ms) {
-                    var id = globalThis.__nuvioTimers.next++;
+            // Timers: real queue with due times; pumped from Kotlin while the plugin promise is pending.
+            globalThis.__nuvioTimers = globalThis.__nuvioTimers || { next: 1, items: [] };
+            globalThis.setTimeout = function(fn, ms) {
+                var args = Array.prototype.slice.call(arguments, 2);
+                var delay = (typeof ms === 'number' && ms > 0) ? ms : 0;
+                var id = globalThis.__nuvioTimers.next++;
+                globalThis.__nuvioTimers.items.push({ id: id, fn: fn, args: args, due: Date.now() + delay });
+                return id;
+            };
+            globalThis.clearTimeout = function(id) {
+                var items = globalThis.__nuvioTimers.items;
+                for (var i = 0; i < items.length; i++) {
+                    if (items[i].id === id) { items.splice(i, 1); return; }
+                }
+            };
+            globalThis.setInterval = function(fn, ms) {
+                var args = Array.prototype.slice.call(arguments, 2);
+                var delay = (typeof ms === 'number' && ms > 0) ? ms : 0;
+                var id = globalThis.__nuvioTimers.next++;
+                globalThis.__nuvioTimers.items.push({ id: id, fn: fn, args: args, due: Date.now() + delay, interval: delay });
+                return id;
+            };
+            globalThis.clearInterval = function(id) { globalThis.clearTimeout(id); };
+            globalThis.setImmediate = function(fn) {
+                var args = Array.prototype.slice.call(arguments, 1);
+                return globalThis.setTimeout.apply(null, [fn, 0].concat(args));
+            };
+            globalThis.clearImmediate = function(id) { globalThis.clearTimeout(id); };
+            globalThis.__nuvioNextTimerDelay = function() {
+                var items = globalThis.__nuvioTimers.items;
+                if (!items.length) return -1;
+                var min = Infinity;
+                var now = Date.now();
+                for (var i = 0; i < items.length; i++) {
+                    var d = items[i].due - now;
+                    if (d < min) min = d;
+                }
+                return min < 0 ? 0 : min;
+            };
+            globalThis.__nuvioRunDueTimers = function() {
+                var items = globalThis.__nuvioTimers.items;
+                var now = Date.now();
+                var due = [];
+                for (var i = 0; i < items.length; ) {
+                    if (items[i].due <= now) { due.push(items[i]); items.splice(i, 1); }
+                    else i++;
+                }
+                for (var j = 0; j < due.length; j++) {
+                    var t = due[j];
+                    if (t.interval !== undefined) {
+                        t.due = Date.now() + Math.max(t.interval, 0);
+                        items.push(t);
+                    }
                     try {
-                        if (typeof fn === 'function') { fn(); }
-                        else if (typeof fn === 'string') { eval(fn); }
-                    } catch (e) { /* swallow timer callback errors */ }
-                    return id;
-                };
-                globalThis.clearTimeout = function(id) { /* no-op */ };
-            }
-            if (typeof globalThis.setInterval === 'undefined') {
-                globalThis.setInterval = function(fn, ms) {
-                    try { if (typeof fn === 'function') { fn(); } } catch (e) {}
-                    return 0;
-                };
-                globalThis.clearInterval = function(id) { /* no-op */ };
-            }
-            if (typeof globalThis.setImmediate === 'undefined') {
-                globalThis.setImmediate = function(fn) { return setTimeout(fn, 0); };
-                globalThis.clearImmediate = function(id) { clearTimeout(id); };
-            }
+                        if (typeof t.fn === 'function') t.fn.apply(null, t.args || []);
+                        else if (typeof t.fn === 'string') eval(t.fn);
+                    } catch (e) { /* a timer callback must not kill the plugin */ }
+                }
+                return due.length;
+            };
 
             // Fetch implementation (async)
             function __fetch_bytes_to_base64(bytes) {

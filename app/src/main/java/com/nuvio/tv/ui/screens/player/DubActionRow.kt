@@ -69,7 +69,7 @@ internal fun DubActionRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 Text(
-                    text = if (switchChecked) "A├ğ─▒k" else "Kapal─▒",
+                    text = if (switchChecked) "Açık" else "Kapalı",
                     style = MaterialTheme.typography.bodyMedium,
                     color = Color.White.copy(alpha = 0.8f)
                 )

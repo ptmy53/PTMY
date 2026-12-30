@@ -848,25 +848,12 @@ class PluginManager @Inject constructor(
     /**
      * Search queue order: Turkish-language providers always first, everything else after.
      * Inside each group providers are interleaved round-robin across repositories so every
-     * installed repository is sampled early. A Turkish repository containing a heavyweight
-     * provider is sampled before the other Turkish repositories so that provider starts its
-     * exclusive run immediately.
+     * installed repository is sampled early. Lightweight scrapers start producing results
+     * immediately; a heavyweight scraper waits in FIFO order and then runs alone.
      */
     private fun orderPluginSearchQueue(scrapers: List<ScraperInfo>): List<ScraperInfo> {
         val (turkish, others) = scrapers.partition { it.isTurkishLanguage() }
-        return interleaveByRepository(prioritizeHeavyRepositories(turkish)) + interleaveByRepository(others)
-    }
-
-    private fun prioritizeHeavyRepositories(scrapers: List<ScraperInfo>): List<ScraperInfo> {
-        if (scrapers.size < 3) return scrapers
-        val heavyRepos = HashSet<String>()
-        for (scraper in scrapers) {
-            if (scraperCpuWeight(scraper) >= MAX_CONCURRENT_SCRAPERS) {
-                heavyRepos.add(scraper.repositoryId)
-            }
-        }
-        if (heavyRepos.isEmpty()) return scrapers
-        return scrapers.sortedBy { if (it.repositoryId in heavyRepos) 0 else 1 }
+        return interleaveByRepository(turkish) + interleaveByRepository(others)
     }
 
     /**

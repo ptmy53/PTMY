@@ -45,16 +45,18 @@ class PluginViewModel @Inject constructor(
     init {
         observePluginData()
         bulkDisableUnwantedProvidersOnce()
+        bulkDisableExtraProvidersOnce()
     }
 
     private fun bulkDisableUnwantedProvidersOnce() {
         viewModelScope.launch {
             val prefs = context.getSharedPreferences("plugin_prefs", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("bulk_disable_asian_indian_anime_v1", false)) return@launch
+            if (prefs.getBoolean("bulk_disable_asian_indian_anime_v1_applied", false)) return@launch
             val scrapers = runCatching { pluginManager.scrapers.first() }.getOrDefault(emptyList())
+            if (scrapers.isEmpty()) return@launch
             val toDisable = scrapers.filter { shouldDisableProvider(it) }.map { it.id }.toSet()
             if (toDisable.isNotEmpty()) runCatching { pluginManager.bulkDisableScrapers(toDisable) }
-            prefs.edit().putBoolean("bulk_disable_asian_indian_anime_v1", true).apply()
+            prefs.edit().putBoolean("bulk_disable_asian_indian_anime_v1_applied", true).apply()
         }
     }
 
@@ -70,6 +72,28 @@ class PluginViewModel @Inject constructor(
         val isTrOnly = langs.isNotEmpty() && langs.all { it == "tr" }
         if (isTrOnly) return false
         return isAnime || isIndian || isAsianSeries
+    }
+
+    private fun bulkDisableExtraProvidersOnce() {
+        viewModelScope.launch {
+            val prefs = context.getSharedPreferences("plugin_prefs", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("bulk_disable_extra_v2_applied", false)) return@launch
+            val scrapers = runCatching { pluginManager.scrapers.first() }.getOrDefault(emptyList())
+            if (scrapers.isEmpty()) return@launch
+            val toDisable = scrapers
+                .filter { shouldDisableExtraProvider(it) || shouldDisableProvider(it) }
+                .map { it.id }
+                .toSet()
+            if (toDisable.isNotEmpty()) runCatching { pluginManager.bulkDisableScrapers(toDisable) }
+            prefs.edit().putBoolean("bulk_disable_extra_v2_applied", true).apply()
+        }
+    }
+
+    private fun shouldDisableExtraProvider(s: com.nuvio.tv.domain.model.ScraperInfo): Boolean {
+        val name = normalizePluginProviderName(s.name)
+        if (name in EXTRA_DISABLED_PROVIDER_NAMES) return true
+        val langs = s.contentLanguage.map { it.lowercase().trim() }.toSet()
+        return langs.any { it in INDIAN_PROVIDER_LANGS }
     }
 
     private fun observePluginData() {
@@ -421,4 +445,37 @@ class PluginViewModel @Inject constructor(
         super.onCleared()
         stopRepoServerInternal()
     }
+}
+
+private fun normalizePluginProviderName(value: String): String =
+    value.lowercase()
+        .replace(Regex("[^\\p{L}\\p{N}\\s']"), " ")
+        .replace(Regex("\\s+"), " ")
+        .trim()
+
+private val INDIAN_PROVIDER_LANGS = setOf(
+    "hi", "hin", "hindi", "ta", "tam", "tamil", "te", "tel", "telugu",
+    "ml", "mal", "malayalam", "kn", "kan", "kannada", "bn", "ben", "bengali",
+    "mr", "marathi", "pa", "punjabi", "gu", "gujarati", "ur", "urdu", "bho", "bhojpuri"
+)
+
+// User-requested disable list: all "other languages" group (301-318) and the selected
+// providers from the unknown-language group (One Piece themed set etc.).
+private val EXTRA_DISABLED_PROVIDER_NAMES: Set<String> = run {
+    val names = mutableSetOf<String>()
+    listOf(
+        // Diğer diller (301-318)
+        "PersianStremio", "Anime-Sama", "4KHDHub", "AnimePahe", "AnimeZeY", "AniZone", "Cineby",
+        "DooFlix", "HiAnime", "Kurage", "Mapple", "Movix VF", "MyCima", "Nakios", "Purstream",
+        "UHDMovies", "VidEasy", "VixSrc",
+        // Kullanıcının seçtiği isimler
+        "Fujitora", "Gaban", "Garling", "Garp", "Gorosei", "Hiriluk", "Imu", "Jinbe", "JoyBoy",
+        "Kaido", "Kalgara", "Katakuri", "Kidd", "Kizaru", "Koby", "Kuma", "Kuzan", "Law", "Lili",
+        "Loki", "Mihawk", "Newgate", "Noland", "Oden", "Pedro", "Perona", "Rayleigh", "Roger",
+        "Rouge", "Ryuma", "Sabo", "Sakazuki", "Saul", "Sengoku", "Shakky", "Shanks", "Shiki",
+        "Shiryu", "Smoker", "Teach", "Toki", "Urouge", "Vista", "Vivi", "Vix", "Xebec", "Zephyr",
+        "Zunesha"
+    ).forEach { names.add(normalizePluginProviderName(it)) }
+    for (i in 1..49) names.add(normalizePluginProviderName("han's $i"))
+    names
 }

@@ -56,11 +56,13 @@ class PluginRuntime @Inject constructor(
 
     private val gson: Gson = GsonBuilder().create()
 
+
     private val httpClient = OkHttpClient.Builder()
         .dns(com.nuvio.tv.core.network.IPv4FirstDns())
-        .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(30, TimeUnit.SECONDS)
-        .writeTimeout(30, TimeUnit.SECONDS)
+        .connectTimeout(10, TimeUnit.SECONDS)
+        .readTimeout(15, TimeUnit.SECONDS)
+        .writeTimeout(15, TimeUnit.SECONDS)
+        .callTimeout(25, TimeUnit.SECONDS)
         .followRedirects(true)
         .followSslRedirects(true)
         .proxy(java.net.Proxy.NO_PROXY)
@@ -276,6 +278,7 @@ class PluginRuntime @Inject constructor(
         val loadedDocIds = java.util.Collections.synchronizedList(mutableListOf<String>())
         val elementCache = ConcurrentHashMap<String, Element>()
         val inFlightCalls = ConcurrentHashMap.newKeySet<Call>()
+        val inFlightFetchCalls = ConcurrentHashMap<Long, Call>()
 
         val job = coroutineContext[kotlinx.coroutines.Job]
         val cancellationRegistration = job?.invokeOnCompletion { cause ->
@@ -296,6 +299,12 @@ class PluginRuntime @Inject constructor(
         // to store the active CoroutineDispatcher.
         val parentDispatcher: CoroutineDispatcher =
             (coroutineContext[ContinuationInterceptor] as? CoroutineDispatcher) ?: Dispatchers.IO
+
+        val pluginTmdbKey = try {
+            tmdbApiKeyProvider.getApiKey()
+        } catch (e: Exception) {
+            tmdbApiKeyProvider.getApiKeyBlocking()
+        }
 
         try {
             quickJs(parentDispatcher) {
@@ -333,8 +342,9 @@ class PluginRuntime @Inject constructor(
                         val followRedirects = args.getOrNull(5)?.toString()?.let {
                             !it.equals("false", ignoreCase = true)
                         } ?: true
+                        val fetchCallId = args.getOrNull(6)?.toString()?.let { it.toDoubleOrNull()?.toLong() ?: it.toLongOrNull() }
                         try {
-                            performNativeFetch(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls)
+                            performNativeFetch(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls, fetchCallId, inFlightFetchCalls)
                         } catch (c: kotlinx.coroutines.CancellationException) {
                             throw c
                         } catch (t: Throwable) {
@@ -351,6 +361,14 @@ class PluginRuntime @Inject constructor(
                                 )
                             )
                         }
+                    }
+
+                    function("__cancel_fetch") { args ->
+                        val id = args.getOrNull(0)?.toString()?.let { it.toDoubleOrNull()?.toLong() ?: it.toLongOrNull() }
+                        if (id != null) {
+                            inFlightFetchCalls.remove(id)?.cancel()
+                        }
+                        null
                     }
 
                     // Define URL parser
@@ -504,7 +522,7 @@ class PluginRuntime @Inject constructor(
                 val settingsJson = gson.toJson(scraperSettings)
                 function("__get_scraper_id") { scraperId }
                 function("__get_scraper_settings") { settingsJson }
-                function("__get_tmdb_api_key") { tmdbApiKeyProvider.getApiKeyBlocking() }
+                function("__get_tmdb_api_key") { pluginTmdbKey }
 
                 val polyfillBytecode = getCompiledPolyfillBytecode(this)
                 evaluate<Any?>(polyfillBytecode)
@@ -564,6 +582,7 @@ class PluginRuntime @Inject constructor(
             // Cancel any network calls still in progress when plugin execution exits.
             inFlightCalls.forEach { call -> call.cancel() }
             inFlightCalls.clear()
+            inFlightFetchCalls.clear()
             // qjsInstance is cleared automatically when block finishes
         }
     }
@@ -575,9 +594,11 @@ class PluginRuntime @Inject constructor(
         bodyKind: String,
         body: String,
         followRedirects: Boolean,
-        inFlightCalls: MutableSet<Call>
+        inFlightCalls: MutableSet<Call>,
+        callId: Long? = null,
+        inFlightFetchCalls: ConcurrentHashMap<Long, Call>? = null
     ): String = withContext(Dispatchers.IO) {
-        performNativeFetchBlocking(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls)
+        performNativeFetchBlocking(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls, callId, inFlightFetchCalls)
     }
 
     private fun performNativeFetchBlocking(
@@ -587,7 +608,9 @@ class PluginRuntime @Inject constructor(
         bodyKind: String,
         body: String,
         followRedirects: Boolean,
-        inFlightCalls: MutableSet<Call>
+        inFlightCalls: MutableSet<Call>,
+        callId: Long? = null,
+        inFlightFetchCalls: ConcurrentHashMap<Long, Call>? = null
     ): String {
         Log.d(TAG, "Fetch: $method $url bodyKind=$bodyKind")
         return try {
@@ -656,6 +679,7 @@ class PluginRuntime @Inject constructor(
             }
             val call = client.newCall(request)
             inFlightCalls.add(call)
+            if (callId != null && inFlightFetchCalls != null) inFlightFetchCalls[callId] = call
 
             try {
                 val response = call.execute()
@@ -702,6 +726,7 @@ class PluginRuntime @Inject constructor(
                 }
             } finally {
                 inFlightCalls.remove(call)
+                if (callId != null) inFlightFetchCalls?.remove(callId, call)
             }
         } catch (e: Exception) {
             Log.e(TAG, "Fetch error: ${e.message}")
@@ -894,12 +919,34 @@ class PluginRuntime @Inject constructor(
                     throw preErr;
                 }
 
+                // Cancellation: aborts the native HTTP call when the signal fires (plugin timeouts).
+                var __fetchCallId = null;
+                if (signal) {
+                    if (typeof globalThis.__nuvioFetchSeq !== 'number') globalThis.__nuvioFetchSeq = 0;
+                    __fetchCallId = ++globalThis.__nuvioFetchSeq;
+                    if (typeof signal.addEventListener === 'function') {
+                        signal.addEventListener('abort', function() {
+                            try { __cancel_fetch(__fetchCallId); } catch (e) {}
+                        });
+                    }
+                }
+
                 // Add default User-Agent
                 if (!headers['User-Agent']) {
                     headers['User-Agent'] = '$runtimeUserAgent';
                 }
 
-                var result = await __native_fetch(url, method, JSON.stringify(headers), body.kind, body.value, followRedirects);
+                var result;
+                try {
+                    result = await __native_fetch(url, method, JSON.stringify(headers), body.kind, body.value, followRedirects, __fetchCallId);
+                } catch (e) {
+                    if (signal && signal.aborted) {
+                        var abortErr = new Error('The operation was aborted.');
+                        abortErr.name = 'AbortError';
+                        throw abortErr;
+                    }
+                    throw e;
+                }
                 var parsed = JSON.parse(result);
                 var responseBytes = __fetch_base64_to_bytes(parsed.bodyBase64);
 

@@ -975,7 +975,8 @@ class MetaDetailsViewModel @Inject constructor(
             ?: return false
         val type = ContentType.fromString(itemType)
         val settings = tmdbSettingsDataStore.settings.first()
-        val hasTmdbKey = com.nuvio.tv.BuildConfig.TMDB_API_KEY.isNotBlank() || settings.apiKey.isNotBlank()
+        val hasTmdbKey = com.nuvio.tv.BuildConfig.TMDB_API_KEY.isNotBlank() || settings.apiKey.isNotBlank() ||
+            com.nuvio.tv.core.tmdb.TmdbApiKeyProvider.DEFAULT_TMDB_API_KEY.isNotBlank()
         if (hasTmdbKey) {
             val enrichment = tmdbMetadataService.fetchEnrichment(
                 tmdbId = tmdbId.toString(),

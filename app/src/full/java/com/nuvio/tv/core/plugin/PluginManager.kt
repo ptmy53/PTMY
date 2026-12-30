@@ -22,6 +22,7 @@ import com.nuvio.tv.domain.model.scraperIdFromPluginBingeGroup
 import com.squareup.moshi.Moshi
 import com.squareup.moshi.kotlin.reflect.KotlinJsonAdapterFactory
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,10 +53,13 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "PluginManager"
-// Scrapers are network-bound, not CPU-bound. Running more concurrently lets slow
-// providers overlap with fast ones instead of batching in groups of 5. OkHttp's
-// dispatcher + the providers' own internal parallelism stay the real bottleneck.
-private const val MAX_CONCURRENT_SCRAPERS = 16
+// Network requests from many scrapers overlap, but QuickJS executes JavaScript on the
+// device CPU without a JIT. Too many simultaneous interpreters starve large scrapers
+// (which have their own short internal deadlines) on low-end TV boxes, so concurrency
+// is capped and weighted by script size below.
+private const val MAX_CONCURRENT_SCRAPERS = 8
+private const val HEAVY_SCRAPER_BYTES = 150_000
+private const val MEDIUM_SCRAPER_BYTES = 70_000
 // QuickJS throws RangeError on deep JS recursion; formatting that error needs headroom
 // beyond the default Java thread stack, otherwise a runaway plugin segfaults the app.
 private const val PLUGIN_WORKER_STACK_BYTES = 4L * 1024 * 1024
@@ -65,9 +69,59 @@ private const val MAX_RESPONSE_SIZE = 5 * 1024 * 1024L
 // at 60s and returns partial links. This outer cap only fires if the runner hangs
 // outside of loadLinks (e.g. slow TMDB enrichment, slow search). Generous to avoid
 // cancelling the runner's coroutine before it can return accumulated links.
-private const val SCRAPER_TIMEOUT_MS = 45_000L
+private const val SCRAPER_TIMEOUT_MS = 60_000L
 private const val MANIFEST_SUFFIX = "/manifest.json"
 private val pluginUserAgent = "Nuvio/${BuildConfig.VERSION_NAME.ifBlank { "dev" }} NuvioTV/1.0"
+
+/**
+ * Suspending weighted semaphore with FIFO wakeups. A heavyweight scraper requesting all
+ * permits waits for currently running scrapers to finish and then blocks newly arriving
+ * work until it releases its permits, so it gets the CPU to itself.
+ */
+private class WeightedSemaphore(private val totalPermits: Int) {
+    private class Waiter(val weight: Int) {
+        val granted = CompletableDeferred<Unit>()
+    }
+
+    private val mutex = Mutex()
+    private val waiters = java.util.ArrayDeque<Waiter>()
+    private var available = totalPermits
+
+    suspend fun acquire(weight: Int) {
+        val requested = weight.coerceIn(1, totalPermits)
+        val waiter = mutex.withLock {
+            if (waiters.isEmpty() && available >= requested) {
+                available -= requested
+                null
+            } else {
+                Waiter(requested).also { waiters.addLast(it) }
+            }
+        }
+        if (waiter != null) {
+            try {
+                waiter.granted.await()
+            } catch (e: CancellationException) {
+                val granted = mutex.withLock { !waiters.remove(waiter) }
+                if (granted) release(requested)
+                throw e
+            }
+        }
+    }
+
+    suspend fun release(weight: Int) {
+        val released = weight.coerceIn(1, totalPermits)
+        mutex.withLock {
+            available += released
+            while (waiters.isNotEmpty()) {
+                val head = waiters.first()
+                if (available < head.weight) break
+                waiters.removeFirst()
+                available -= head.weight
+                head.granted.complete(Unit)
+            }
+        }
+    }
+}
 
 @Singleton
 class PluginManager @Inject constructor(
@@ -217,8 +271,8 @@ class PluginManager @Inject constructor(
     // Single-flight map to prevent duplicate scraper executions
     private val inFlightScrapers = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<LocalScraperResult>>>()
     
-    // Semaphore to limit concurrent scrapers
-    private val scraperSemaphore = Semaphore(MAX_CONCURRENT_SCRAPERS)
+    // Weighted limit on concurrent scrapers (heavy scrapers occupy the whole limit)
+    private val scraperSemaphore = WeightedSemaphore(MAX_CONCURRENT_SCRAPERS)
 
     
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -768,6 +822,53 @@ class PluginManager @Inject constructor(
         )
     }
 
+    private fun com.nuvio.tv.domain.model.ScraperInfo.isTurkishLanguage(): Boolean =
+        contentLanguage.any { raw ->
+            val lang = raw.trim().lowercase()
+            lang == "tr" || lang == "tur" || lang == "turkish" || lang.startsWith("tr-")
+        }
+
+    /**
+     * How many of the MAX_CONCURRENT_SCRAPERS slots a scraper occupies while its JS runs.
+     * Big multi-site scrapers carry their own short internal deadlines and need a mostly
+     * quiet CPU to finish on the Mi Box-class hardware; letting four/five of them run at
+     * once made them hit their deadline with zero results. Small scrapers stay at 1 slot.
+     */
+    private fun scraperCpuWeight(scraper: ScraperInfo): Int {
+        if (scraper.type != RepositoryType.NUVIO_JS) return 1
+        val bytes = runCatching { dataStore.getScraperCodeFile(scraper.id).length().toInt() }
+            .getOrDefault(0)
+        return when {
+            bytes >= HEAVY_SCRAPER_BYTES -> MAX_CONCURRENT_SCRAPERS
+            bytes >= MEDIUM_SCRAPER_BYTES -> 2
+            else -> 1
+        }
+    }
+
+    /**
+     * Search queue order: Turkish-language providers always first, everything else after.
+     * Inside each group providers are interleaved round-robin across repositories so every
+     * installed repository is sampled early. A Turkish repository containing a heavyweight
+     * provider is sampled before the other Turkish repositories so that provider starts its
+     * exclusive run immediately.
+     */
+    private fun orderPluginSearchQueue(scrapers: List<ScraperInfo>): List<ScraperInfo> {
+        val (turkish, others) = scrapers.partition { it.isTurkishLanguage() }
+        return interleaveByRepository(prioritizeHeavyRepositories(turkish)) + interleaveByRepository(others)
+    }
+
+    private fun prioritizeHeavyRepositories(scrapers: List<ScraperInfo>): List<ScraperInfo> {
+        if (scrapers.size < 3) return scrapers
+        val heavyRepos = HashSet<String>()
+        for (scraper in scrapers) {
+            if (scraperCpuWeight(scraper) >= MAX_CONCURRENT_SCRAPERS) {
+                heavyRepos.add(scraper.repositoryId)
+            }
+        }
+        if (heavyRepos.isEmpty()) return scrapers
+        return scrapers.sortedBy { if (it.repositoryId in heavyRepos) 0 else 1 }
+    }
+
     /**
      * Many repositories re-publish the same provider (same manifest name) under
      * different ids, sometimes recursively. Running every copy wastes time and
@@ -787,12 +888,60 @@ class PluginManager @Inject constructor(
      */
     private fun dedupeScrapersByName(scrapers: List<ScraperInfo>): List<ScraperInfo> {
         if (scrapers.size < 2) return scrapers
-        val seen = HashSet<String>(scrapers.size)
-        val result = ArrayList<ScraperInfo>(scrapers.size)
-        for (scraper in scrapers) {
-            if (seen.add(scraperDedupeKey(scraper))) result.add(scraper)
+        // Among copies with the same name+version (one provider republished in several repos),
+        // keep the copy that sits closest to the top of its own repository. Dedicated provider
+        // repos list their providers first, while big aggregator repos nest copies deep down;
+        // this way the kept copy is scheduled in the first round-robin rounds.
+        val total = scrapers.size
+        val indexInRepo = IntArray(total)
+        val counts = HashMap<String, Int>(16)
+        for (i in 0 until total) {
+            val repoId = scrapers[i].repositoryId
+            val idx = counts[repoId] ?: 0
+            indexInRepo[i] = idx
+            counts[repoId] = idx + 1
+        }
+        val bestIndexByKey = HashMap<String, Int>(total)
+        for (i in 0 until total) {
+            val key = scraperDedupeKey(scrapers[i])
+            val prev = bestIndexByKey[key]
+            if (prev == null || indexInRepo[i] < prev) bestIndexByKey[key] = indexInRepo[i]
+        }
+        val seen = HashSet<String>(total)
+        val result = ArrayList<ScraperInfo>(total)
+        for (i in 0 until total) {
+            val scraper = scrapers[i]
+            val key = scraperDedupeKey(scraper)
+            if (indexInRepo[i] == bestIndexByKey[key] && seen.add(key)) result.add(scraper)
         }
         return result
+    }
+
+    /**
+     * Round-robin across repositories so every installed repository gets its first
+     * scrapers searched early instead of waiting behind every scraper of the first repo.
+     */
+    private fun interleaveByRepository(scrapers: List<ScraperInfo>): List<ScraperInfo> {
+        if (scrapers.size < 3) return scrapers
+        val groups = LinkedHashMap<String, MutableList<ScraperInfo>>()
+        for (scraper in scrapers) {
+            groups.getOrPut(scraper.repositoryId) { ArrayList() }.add(scraper)
+        }
+        if (groups.size < 2) return scrapers
+        val out = ArrayList<ScraperInfo>(scrapers.size)
+        var index = 0
+        var added = true
+        while (added) {
+            added = false
+            for (list in groups.values) {
+                if (index < list.size) {
+                    out.add(list[index])
+                    added = true
+                }
+            }
+            index++
+        }
+        return out
     }
 
     /**
@@ -809,10 +958,12 @@ class PluginManager @Inject constructor(
             return@coroutineScope emptyList()
         }
         
-        val enabledScraperList = dedupeScrapersByName(
-            scrapersInRunOrder(
-                enabledScrapers.first().filter { it.supportsType(mediaType) },
-                priorityBingeGroup
+        val enabledScraperList = orderPluginSearchQueue(
+            dedupeScrapersByName(
+                scrapersInRunOrder(
+                    enabledScrapers.first().filter { it.supportsType(mediaType) },
+                    priorityBingeGroup
+                )
             )
         )
         
@@ -878,9 +1029,11 @@ class PluginManager @Inject constructor(
         )
         val preferred = plan.preferred
         val preferredKey = preferred?.let { scraperDedupeKey(it) }
-        val uniqueOthers = dedupeScrapersByName(
-            if (preferredKey.isNullOrEmpty()) plan.others
-            else plan.others.filter { scraperDedupeKey(it) != preferredKey }
+        val uniqueOthers = orderPluginSearchQueue(
+            dedupeScrapersByName(
+                if (preferredKey.isNullOrEmpty()) plan.others
+                else plan.others.filter { scraperDedupeKey(it) != preferredKey }
+            )
         )
         if (preferred != null) {
             Log.d(TAG, "Trying preferred plugin first: ${preferred.name}")
@@ -976,8 +1129,12 @@ class PluginManager @Inject constructor(
         // Create new deferred
         return coroutineScope {
             val deferred = async {
-                scraperSemaphore.withPermit {
+                val weight = scraperCpuWeight(scraper)
+                scraperSemaphore.acquire(weight)
+                try {
                     executeScraper(scraper, tmdbId, mediaType, season, episode)
+                } finally {
+                    scraperSemaphore.release(weight)
                 }
             }
             
@@ -1022,20 +1179,6 @@ class PluginManager @Inject constructor(
             if (code.isNullOrBlank()) {
                 Log.w(TAG, "No code found for scraper: ${scraper.name}")
                 return emptyList()
-            }
-
-            // Debug: confirm which exact JS code is running on-device.
-            try {
-                val sha = sha256Hex(code)
-                val bytes = code.toByteArray(Charsets.UTF_8).size
-                val hasHrefliLogs = code.contains("[UHDMovies][Hrefli]", ignoreCase = false) ||
-                    code.contains("[Hrefli]", ignoreCase = false)
-                Log.d(
-                    TAG,
-                    "Scraper code loaded: ${scraper.name}(${scraper.id}) bytes=$bytes sha256=${sha.take(12)} hrefliLogs=$hasHrefliLogs"
-                )
-            } catch (_: Exception) {
-                // ignore
             }
 
             val settings = dataStore.getScraperSettings(scraper.id)

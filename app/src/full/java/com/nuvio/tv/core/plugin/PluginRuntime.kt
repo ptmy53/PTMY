@@ -2,6 +2,7 @@ package com.nuvio.tv.core.plugin
 
 import android.util.Log
 import com.dokar.quickjs.binding.define
+import com.dokar.quickjs.binding.asyncFunction
 import com.dokar.quickjs.binding.function
 import com.dokar.quickjs.quickJs
 import com.google.gson.Gson
@@ -14,7 +15,10 @@ import com.nuvio.tv.domain.model.toStreamAudioDelayLanguage
 import com.nuvio.tv.domain.model.toStreamAudioDelayMs
 import com.nuvio.tv.domain.model.toStreamClearKeys
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import kotlin.coroutines.ContinuationInterceptor
 import kotlin.coroutines.coroutineContext
@@ -281,8 +285,8 @@ class PluginRuntime @Inject constructor(
             }
         }
 
-        var resultJson = "[]"
-        var resultCaptured = false
+        var resultJson: String? = null
+        val resultDeferred = CompletableDeferred<String>()
         var qjsInstance: Any? = null
 
         // Inherit the caller's dispatcher (the low-priority
@@ -320,7 +324,7 @@ class PluginRuntime @Inject constructor(
                         }
                     }
 
-                    function("__native_fetch") { args ->
+                    asyncFunction("__native_fetch") { args ->
                         val url = args.getOrNull(0)?.toString() ?: ""
                         val method = args.getOrNull(1)?.toString() ?: "GET"
                         val headersJson = args.getOrNull(2)?.toString() ?: "{}"
@@ -331,6 +335,8 @@ class PluginRuntime @Inject constructor(
                         } ?: true
                         try {
                             performNativeFetch(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls)
+                        } catch (c: kotlinx.coroutines.CancellationException) {
+                            throw c
                         } catch (t: Throwable) {
                             Log.e(TAG, "Async fetch bridge error for $method $url: ${t.message}")
                             gson.toJson(
@@ -483,8 +489,14 @@ class PluginRuntime @Inject constructor(
 
                 // Function to capture results - must return null to avoid quickjs conversion issues
                 function("__capture_result") { args ->
-                    resultJson = args.getOrNull(0)?.toString() ?: "[]"
-                    resultCaptured = true
+                    resultDeferred.complete(args.getOrNull(0)?.toString() ?: "[]")
+                    null
+                }
+
+                // Coroutine-backed sleep used by the JS timer polyfill (setTimeout/setInterval).
+                asyncFunction("__plugin_sleep") { args: Array<Any?> ->
+                    val ms = (args.getOrNull(0) as? Number)?.toLong() ?: 0L
+                    delay(ms.coerceIn(0L, 60_000L))
                     null
                 }
 
@@ -534,26 +546,12 @@ class PluginRuntime @Inject constructor(
                 val callBytecode = getCompiledCallBytecode(this)
                 evaluate<Any?>(callBytecode)
 
-                // Pump JavaScript timers while the plugin promise chain is still pending.
-                // fetch() is synchronous under the hood, so fetch-timeout timers are usually
-                // cleared by the promise callbacks during evaluate(); only genuine delays
-                // (sleeps, Promise.race timeouts) remain here.
-                val pumpDeadline = System.currentTimeMillis() + 30_000L
-                while (!resultCaptured && System.currentTimeMillis() < pumpDeadline) {
-                    val nextDelay = try {
-                        evaluate<Any?>("__nuvioNextTimerDelay()")?.toString()?.toDoubleOrNull()?.toLong() ?: -1L
-                    } catch (e: Exception) {
-                        -1L
-                    }
-                    if (nextDelay < 0L) break
-                    if (nextDelay > 0L) {
-                        try { Thread.sleep(minOf(nextDelay, 200L)) } catch (_: InterruptedException) { break }
-                    }
-                    evaluate<Any?>("__nuvioRunDueTimers()")
-                }
+                // fetch() and timers are asynchronous now (coroutine-backed). Wait until the
+                // plugin promise chain calls __capture_result (or the outer timeout cancels).
+                resultJson = resultDeferred.await()
             }
 
-            return parseJsonResults(resultJson)
+            return parseJsonResults(resultJson ?: "[]")
 
         } catch (e: Exception) {
             Log.e(TAG, "Plugin execution failed: ${e.message}", e)
@@ -570,7 +568,19 @@ class PluginRuntime @Inject constructor(
         }
     }
 
-    private fun performNativeFetch(
+    private suspend fun performNativeFetch(
+        url: String,
+        method: String,
+        headersJson: String,
+        bodyKind: String,
+        body: String,
+        followRedirects: Boolean,
+        inFlightCalls: MutableSet<Call>
+    ): String = withContext(Dispatchers.IO) {
+        performNativeFetchBlocking(url, method, headersJson, bodyKind, body, followRedirects, inFlightCalls)
+    }
+
+    private fun performNativeFetchBlocking(
         url: String,
         method: String,
         headersJson: String,
@@ -783,66 +793,50 @@ class PluginRuntime @Inject constructor(
             if (typeof globalThis.self === 'undefined') {
                 globalThis.self = globalThis;
             }
-            // Timers: real queue with due times; pumped from Kotlin while the plugin promise is pending.
-            globalThis.__nuvioTimers = globalThis.__nuvioTimers || { next: 1, items: [] };
-            globalThis.setTimeout = function(fn, ms) {
+            // Coroutine-backed timers. They resolve through the QuickJS event loop, so fetch
+            // timeouts can fire while a request is in flight and clearTimeout cancels them.
+            var __nuvio_timer_id = 0;
+            var __nuvio_timers = Object.create(null);
+            globalThis.setTimeout = function(callback, ms) {
+                if (typeof callback !== "function") callback = function() {};
+                var id = ++__nuvio_timer_id;
                 var args = Array.prototype.slice.call(arguments, 2);
-                var delay = (typeof ms === 'number' && ms > 0) ? ms : 0;
-                var id = globalThis.__nuvioTimers.next++;
-                globalThis.__nuvioTimers.items.push({ id: id, fn: fn, args: args, due: Date.now() + delay });
+                var duration = Number(ms);
+                if (!isFinite(duration) || duration < 0) duration = 0;
+                duration = Math.min(Math.floor(duration), 60000);
+                __nuvio_timers[id] = true;
+                __plugin_sleep(duration).then(function() {
+                    if (!__nuvio_timers[id]) return;
+                    delete __nuvio_timers[id];
+                    try { callback.apply(globalThis, args); } catch (e) { console.error("[Timer]", e); }
+                }, function(e) { delete __nuvio_timers[id]; console.error("[Timer]", e); });
                 return id;
             };
-            globalThis.clearTimeout = function(id) {
-                var items = globalThis.__nuvioTimers.items;
-                for (var i = 0; i < items.length; i++) {
-                    if (items[i].id === id) { items.splice(i, 1); return; }
+            globalThis.clearTimeout = function(id) { delete __nuvio_timers[id]; };
+            globalThis.setInterval = function(callback, ms) {
+                if (typeof callback !== "function") callback = function() {};
+                var id = ++__nuvio_timer_id;
+                var args = Array.prototype.slice.call(arguments, 2);
+                var duration = Number(ms);
+                if (!isFinite(duration) || duration < 1) duration = 1;
+                duration = Math.min(Math.floor(duration), 60000);
+                __nuvio_timers[id] = true;
+                function tick() {
+                    __plugin_sleep(duration).then(function() {
+                        if (!__nuvio_timers[id]) return;
+                        try { callback.apply(globalThis, args); } catch (e) { console.error("[Timer]", e); }
+                        if (__nuvio_timers[id]) tick();
+                    }, function(e) { delete __nuvio_timers[id]; console.error("[Timer]", e); });
                 }
-            };
-            globalThis.setInterval = function(fn, ms) {
-                var args = Array.prototype.slice.call(arguments, 2);
-                var delay = (typeof ms === 'number' && ms > 0) ? ms : 0;
-                var id = globalThis.__nuvioTimers.next++;
-                globalThis.__nuvioTimers.items.push({ id: id, fn: fn, args: args, due: Date.now() + delay, interval: delay });
+                tick();
                 return id;
             };
-            globalThis.clearInterval = function(id) { globalThis.clearTimeout(id); };
-            globalThis.setImmediate = function(fn) {
+            globalThis.clearInterval = function(id) { delete __nuvio_timers[id]; };
+            globalThis.setImmediate = function(callback) {
                 var args = Array.prototype.slice.call(arguments, 1);
-                return globalThis.setTimeout.apply(null, [fn, 0].concat(args));
+                return globalThis.setTimeout.apply(null, [callback, 0].concat(args));
             };
             globalThis.clearImmediate = function(id) { globalThis.clearTimeout(id); };
-            globalThis.__nuvioNextTimerDelay = function() {
-                var items = globalThis.__nuvioTimers.items;
-                if (!items.length) return -1;
-                var min = Infinity;
-                var now = Date.now();
-                for (var i = 0; i < items.length; i++) {
-                    var d = items[i].due - now;
-                    if (d < min) min = d;
-                }
-                return min < 0 ? 0 : min;
-            };
-            globalThis.__nuvioRunDueTimers = function() {
-                var items = globalThis.__nuvioTimers.items;
-                var now = Date.now();
-                var due = [];
-                for (var i = 0; i < items.length; ) {
-                    if (items[i].due <= now) { due.push(items[i]); items.splice(i, 1); }
-                    else i++;
-                }
-                for (var j = 0; j < due.length; j++) {
-                    var t = due[j];
-                    if (t.interval !== undefined) {
-                        t.due = Date.now() + Math.max(t.interval, 0);
-                        items.push(t);
-                    }
-                    try {
-                        if (typeof t.fn === 'function') t.fn.apply(null, t.args || []);
-                        else if (typeof t.fn === 'string') eval(t.fn);
-                    } catch (e) { /* a timer callback must not kill the plugin */ }
-                }
-                return due.length;
-            };
 
             // Fetch implementation (async)
             function __fetch_bytes_to_base64(bytes) {
@@ -905,7 +899,7 @@ class PluginRuntime @Inject constructor(
                     headers['User-Agent'] = '$runtimeUserAgent';
                 }
 
-                var result = __native_fetch(url, method, JSON.stringify(headers), body.kind, body.value, followRedirects);
+                var result = await __native_fetch(url, method, JSON.stringify(headers), body.kind, body.value, followRedirects);
                 var parsed = JSON.parse(result);
                 var responseBytes = __fetch_base64_to_bytes(parsed.bodyBase64);
 

@@ -1763,10 +1763,14 @@ class StreamScreenViewModel @Inject constructor(
         pendingUsenetPlayback.handoff(playbackInfo.url)
         usenetSelectionStarted = true
         com.nuvio.tv.core.usenet.UsenetSidecar.peek()?.cancelPrefetch(usenetPrefetchOwner)
-        streamRepository.setLocalPluginSearchPaused(true)
         updateUiStateIfChanged {
             it.copy(showDirectAutoPlayOverlay = false, directAutoPlayMessage = null)
         }
+    }
+
+    /** Pause local plugin search only once the stream screen actually leaves the foreground. */
+    fun onHostPaused() {
+        streamRepository.setLocalPluginSearchPaused(true)
     }
 
     /**

@@ -51,12 +51,13 @@ class PluginViewModel @Inject constructor(
     private fun bulkDisableUnwantedProvidersOnce() {
         viewModelScope.launch {
             val prefs = context.getSharedPreferences("plugin_prefs", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("bulk_disable_asian_indian_anime_v1_applied", false)) return@launch
-            val scrapers = runCatching { pluginManager.scrapers.first() }.getOrDefault(emptyList())
-            if (scrapers.isEmpty()) return@launch
+            if (prefs.getBoolean("bulk_disable_asian_indian_anime_v1_final", false)) return@launch
+            val scrapers = runCatching {
+                pluginManager.scrapers.first { it.isNotEmpty() }
+            }.getOrNull() ?: return@launch
             val toDisable = scrapers.filter { shouldDisableProvider(it) }.map { it.id }.toSet()
             if (toDisable.isNotEmpty()) runCatching { pluginManager.bulkDisableScrapers(toDisable) }
-            prefs.edit().putBoolean("bulk_disable_asian_indian_anime_v1_applied", true).apply()
+            prefs.edit().putBoolean("bulk_disable_asian_indian_anime_v1_final", true).apply()
         }
     }
 
@@ -69,23 +70,25 @@ class PluginViewModel @Inject constructor(
         val isIndian = langs.any { it in indian }
         val isAsianLang = langs.any { it in asian }
         val isAsianSeries = isAsianLang && !isAnime
-        val isTrOnly = langs.isNotEmpty() && langs.all { it == "tr" }
-        if (isTrOnly) return false
+        // Never bulk-disable a provider that serves Turkish content (e.g. FilmModu,
+        // JetFilmizle are tagged tr,ja because they also list anime, but are core TR sources).
+        if ("tr" in langs) return false
         return isAnime || isIndian || isAsianSeries
     }
 
     private fun bulkDisableExtraProvidersOnce() {
         viewModelScope.launch {
             val prefs = context.getSharedPreferences("plugin_prefs", Context.MODE_PRIVATE)
-            if (prefs.getBoolean("bulk_disable_extra_v2_applied", false)) return@launch
-            val scrapers = runCatching { pluginManager.scrapers.first() }.getOrDefault(emptyList())
-            if (scrapers.isEmpty()) return@launch
+            if (prefs.getBoolean("bulk_disable_extra_v2_final", false)) return@launch
+            val scrapers = runCatching {
+                pluginManager.scrapers.first { it.isNotEmpty() }
+            }.getOrNull() ?: return@launch
             val toDisable = scrapers
                 .filter { shouldDisableExtraProvider(it) || shouldDisableProvider(it) }
                 .map { it.id }
                 .toSet()
             if (toDisable.isNotEmpty()) runCatching { pluginManager.bulkDisableScrapers(toDisable) }
-            prefs.edit().putBoolean("bulk_disable_extra_v2_applied", true).apply()
+            prefs.edit().putBoolean("bulk_disable_extra_v2_final", true).apply()
         }
     }
 

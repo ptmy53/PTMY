@@ -413,6 +413,10 @@ fun StreamScreen(
     }
 
     DisposableEffect(lifecycleOwner) {
+        // When returning from the in-app player the same Activity stays resumed, so the
+        // lifecycle observer below may not receive a fresh ON_RESUME. Explicitly resume the
+        // stream screen (and unpause local plugin search) when it re-enters composition.
+        viewModel.onEvent(StreamScreenEvent.OnResume)
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_RESUME) {
                 // Always dismiss overlay and stop tracking on resume

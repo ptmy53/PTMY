@@ -1552,7 +1552,6 @@ class StreamScreenViewModel @Inject constructor(
         return when (result) {
             is DirectDebridResolveResult.Success -> {
                 releaseResolveOverlay()
-                cancelStreamsLoad()
                 val resolved = basePlaybackInfo.copy(
                     url = result.url,
                     isExternal = false,
@@ -1900,7 +1899,6 @@ class StreamScreenViewModel @Inject constructor(
      * Gets the selected stream for playback
      */
     fun getStreamForPlayback(stream: Stream, saveLastLink: Boolean = true): StreamPlaybackInfo {
-        cancelStreamsLoad()
         val playbackInfo = StreamPlaybackInfo(
             url = stream.getStreamUrl(),
             title = _uiState.value.title,

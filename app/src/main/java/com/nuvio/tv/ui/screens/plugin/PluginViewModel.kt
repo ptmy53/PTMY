@@ -46,6 +46,37 @@ class PluginViewModel @Inject constructor(
         observePluginData()
         bulkDisableUnwantedProvidersOnce()
         bulkDisableExtraProvidersOnce()
+        restoreTurkishProvidersOnce()
+    }
+
+    /**
+     * Earlier builds accidentally disabled Turkish providers (e.g. FilmModu, JetFilmizle,
+     * HDFilmDelisi) that are tagged `tr,ja` because they also list anime. Re-enable every
+     * Turkish-language provider that is not in the user's explicit disable list now that the
+     * TR-safe rules are in place.
+     */
+    private fun restoreTurkishProvidersOnce() {
+        viewModelScope.launch {
+            val prefs = context.getSharedPreferences("plugin_prefs", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("restore_turkish_providers_v1", false)) return@launch
+            val scrapers = runCatching {
+                pluginManager.scrapers.first { it.isNotEmpty() }
+            }.getOrNull() ?: return@launch
+            val toEnable = scrapers
+                .filter { !it.enabled && isTurkishProviderForRestore(it) }
+                .map { it.id }
+                .toSet()
+            if (toEnable.isNotEmpty()) runCatching { pluginManager.bulkEnableScrapers(toEnable) }
+            prefs.edit().putBoolean("restore_turkish_providers_v1", true).apply()
+        }
+    }
+
+    private fun isTurkishProviderForRestore(s: com.nuvio.tv.domain.model.ScraperInfo): Boolean {
+        val langs = s.contentLanguage.map { it.lowercase().trim() }.toSet()
+        val hasTurkish = langs.any { it == "tr" || it == "tur" || it == "turkish" || it.startsWith("tr-") }
+        if (!hasTurkish) return false
+        if (langs.any { it in INDIAN_PROVIDER_LANGS }) return false
+        return normalizePluginProviderName(s.name) !in EXTRA_DISABLED_PROVIDER_NAMES
     }
 
     private fun bulkDisableUnwantedProvidersOnce() {

@@ -754,6 +754,16 @@ class PluginManager @Inject constructor(
             if (updatedScrapers != scraperList) dataStore.saveScrapers(updatedScrapers)
         }
 
+    suspend fun bulkEnableScrapers(scraperIds: Set<String>) =
+        reconcileMutex.withLock {
+            if (scraperIds.isEmpty()) return@withLock
+            val scraperList = dataStore.scrapers.first()
+            val updatedScrapers = scraperList.map { scraper ->
+                if (scraper.id in scraperIds && !scraper.enabled) scraper.copy(enabled = true) else scraper
+            }
+            if (updatedScrapers != scraperList) dataStore.saveScrapers(updatedScrapers)
+        }
+
     suspend fun setPluginsEnabled(enabled: Boolean) {
         dataStore.setPluginsEnabled(enabled)
     }
@@ -817,7 +827,11 @@ class PluginManager @Inject constructor(
      */
     private fun scraperDedupeKey(scraper: ScraperInfo): String {
         val name = scraper.name.trim().lowercase()
-        return if (name.isEmpty()) "id:${scraper.id}" else "$name|${scraper.version.trim()}"
+        // Keep provider copies belonging to different repositories: repositories are shown
+        // as separate source groups in the UI and users expect e.g. Anthology / mhr-1453 /
+        // MoOnCrOwN results to appear under their own repository name. Only identical nested
+        // duplicates inside the same repository are collapsed.
+        return if (name.isEmpty()) "id:${scraper.id}" else "${scraper.repositoryId}|$name|${scraper.version.trim()}"
     }
 
     /**

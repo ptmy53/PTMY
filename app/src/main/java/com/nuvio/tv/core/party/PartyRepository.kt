@@ -79,7 +79,8 @@ class PartyRepository @Inject constructor(
     private val _sharedStream = MutableStateFlow<PartyStream?>(null)
     val sharedStream: StateFlow<PartyStream?> = _sharedStream.asStateFlow()
 
-    private val _available = MutableStateFlow(serverConfiguration.capabilities.watchParty)
+    // Watch Together is disabled in PTMY to keep startup and playback lighter.
+    private val _available = MutableStateFlow(false)
     val available: StateFlow<Boolean> = _available.asStateFlow()
 
     val canUse: StateFlow<Boolean> = combine(_available, authManager.authState) { available, auth ->
@@ -125,12 +126,7 @@ class PartyRepository @Inject constructor(
     fun nowMs(): Long = clock.nowMs()
 
     fun refreshAvailability() {
-        scope.launch {
-            if (!serverConfiguration.capabilities.watchParty) return@launch
-            val enabled = runRemote { api.enabled() } ?: return@launch
-            _available.value = enabled
-            if (!enabled) finish(PartyEvent.Ended)
-        }
+        _available.value = false
     }
 
     suspend fun create(media: PartyMedia): PartyError? =

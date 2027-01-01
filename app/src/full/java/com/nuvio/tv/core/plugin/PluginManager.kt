@@ -53,13 +53,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 private const val TAG = "PluginManager"
-// Network requests from many scrapers overlap, but QuickJS executes JavaScript on the
-// device CPU without a JIT. Too many simultaneous interpreters starve large scrapers
-// (which have their own short internal deadlines) on low-end TV boxes, so concurrency
-// is capped and weighted by script size below.
-private const val MAX_CONCURRENT_SCRAPERS = 8
-private const val HEAVY_SCRAPER_BYTES = 150_000
-private const val MEDIUM_SCRAPER_BYTES = 70_000
+// Standard concurrent scraper pool like upstream Nuvio TV, sized up so hundreds of I/O-bound
+// providers finish within seconds on TV hardware without the custom weighted scheduler.
+private const val MAX_CONCURRENT_SCRAPERS = 24
 // QuickJS throws RangeError on deep JS recursion; formatting that error needs headroom
 // beyond the default Java thread stack, otherwise a runaway plugin segfaults the app.
 private const val PLUGIN_WORKER_STACK_BYTES = 4L * 1024 * 1024
@@ -69,59 +65,9 @@ private const val MAX_RESPONSE_SIZE = 5 * 1024 * 1024L
 // at 60s and returns partial links. This outer cap only fires if the runner hangs
 // outside of loadLinks (e.g. slow TMDB enrichment, slow search). Generous to avoid
 // cancelling the runner's coroutine before it can return accumulated links.
-private const val SCRAPER_TIMEOUT_MS = 60_000L
+private const val SCRAPER_TIMEOUT_MS = 45_000L
 private const val MANIFEST_SUFFIX = "/manifest.json"
 private val pluginUserAgent = "Nuvio/${BuildConfig.VERSION_NAME.ifBlank { "dev" }} NuvioTV/1.0"
-
-/**
- * Suspending weighted semaphore with FIFO wakeups. A heavyweight scraper requesting all
- * permits waits for currently running scrapers to finish and then blocks newly arriving
- * work until it releases its permits, so it gets the CPU to itself.
- */
-private class WeightedSemaphore(private val totalPermits: Int) {
-    private class Waiter(val weight: Int) {
-        val granted = CompletableDeferred<Unit>()
-    }
-
-    private val mutex = Mutex()
-    private val waiters = java.util.ArrayDeque<Waiter>()
-    private var available = totalPermits
-
-    suspend fun acquire(weight: Int) {
-        val requested = weight.coerceIn(1, totalPermits)
-        val waiter = mutex.withLock {
-            if (waiters.isEmpty() && available >= requested) {
-                available -= requested
-                null
-            } else {
-                Waiter(requested).also { waiters.addLast(it) }
-            }
-        }
-        if (waiter != null) {
-            try {
-                waiter.granted.await()
-            } catch (e: CancellationException) {
-                val granted = mutex.withLock { !waiters.remove(waiter) }
-                if (granted) release(requested)
-                throw e
-            }
-        }
-    }
-
-    suspend fun release(weight: Int) {
-        val released = weight.coerceIn(1, totalPermits)
-        mutex.withLock {
-            available += released
-            while (waiters.isNotEmpty()) {
-                val head = waiters.first()
-                if (available < head.weight) break
-                waiters.removeFirst()
-                available -= head.weight
-                head.granted.complete(Unit)
-            }
-        }
-    }
-}
 
 @Singleton
 class PluginManager @Inject constructor(
@@ -271,8 +217,8 @@ class PluginManager @Inject constructor(
     // Single-flight map to prevent duplicate scraper executions
     private val inFlightScrapers = ConcurrentHashMap<String, kotlinx.coroutines.Deferred<List<LocalScraperResult>>>()
     
-    // Weighted limit on concurrent scrapers (heavy scrapers occupy the whole limit)
-    private val scraperSemaphore = WeightedSemaphore(MAX_CONCURRENT_SCRAPERS)
+    // Semaphore to limit concurrent scrapers
+    private val scraperSemaphore = Semaphore(MAX_CONCURRENT_SCRAPERS)
 
     
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -829,23 +775,6 @@ class PluginManager @Inject constructor(
         }
 
     /**
-     * How many of the MAX_CONCURRENT_SCRAPERS slots a scraper occupies while its JS runs.
-     * Big multi-site scrapers carry their own short internal deadlines and need a mostly
-     * quiet CPU to finish on the Mi Box-class hardware; letting four/five of them run at
-     * once made them hit their deadline with zero results. Small scrapers stay at 1 slot.
-     */
-    private fun scraperCpuWeight(scraper: ScraperInfo): Int {
-        if (scraper.type != RepositoryType.NUVIO_JS) return 1
-        val bytes = runCatching { dataStore.getScraperCodeFile(scraper.id).length().toInt() }
-            .getOrDefault(0)
-        return when {
-            bytes >= HEAVY_SCRAPER_BYTES -> MAX_CONCURRENT_SCRAPERS
-            bytes >= MEDIUM_SCRAPER_BYTES -> 2
-            else -> 1
-        }
-    }
-
-    /**
      * Search queue order: Turkish-language providers always first, everything else after.
      * Inside each group providers are interleaved round-robin across repositories so every
      * installed repository is sampled early. Lightweight scrapers start producing results
@@ -1116,15 +1045,11 @@ class PluginManager @Inject constructor(
         // Create new deferred
         return coroutineScope {
             val deferred = async {
-                val weight = scraperCpuWeight(scraper)
-                scraperSemaphore.acquire(weight)
-                try {
+                scraperSemaphore.withPermit {
                     executeScraper(scraper, tmdbId, mediaType, season, episode)
-                } finally {
-                    scraperSemaphore.release(weight)
                 }
             }
-            
+
             inFlightScrapers[cacheKey] = deferred
             
             try {

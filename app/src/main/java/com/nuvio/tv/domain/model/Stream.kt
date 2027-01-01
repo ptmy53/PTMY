@@ -367,27 +367,59 @@ internal fun List<AddonStreams>.flattenInSearchOrder(): List<Stream> {
         .sortedBy { it.builtInUsenetRank }
         .iterator()
     val ordered = if (!sortedUsenet.hasNext()) streams else streams.map { if (it.builtInUsenetRank != null) sortedUsenet.next() else it }
-    return ordered.sortedWith(compareByDescending<Stream> { if (it.isTurkishDubbed()) 2 else if (it.isTurkishSubtitled()) 1 else 0 })
+    // Precompute the priority once per stream. Evaluating the predicate inside the comparator
+    // lowercased/joined every stream title on every comparison (O(n log n) ICU calls on the
+    // main thread) and caused input-dispatch ANRs while hundreds of plugin results streamed in.
+    val ranked = ordered.map { stream ->
+        val priority = when {
+            stream.isTurkishDubbed() -> 2
+            stream.isTurkishSubtitled() -> 1
+            else -> 0
+        }
+        stream to priority
+    }
+    return ranked.sortedWith(compareByDescending<Pair<Stream, Int>> { it.second }).map { it.first }
+}
+
+private val TURKISH_DUBBED_KEYWORDS = arrayOf(
+    "dublaj", "turkce dublaj", "t\u00fcrk\u00e7e dublaj", "turkish dub", "tr dub", "tr-dub"
+)
+
+private val TURKISH_SUBTITLE_KEYWORDS = arrayOf(
+    "altyaz", "turkce altyazi", "t\u00fcrk\u00e7e altyaz", "turkish sub", "tr sub", "tr-sub", "tr altyaz"
+)
+
+private fun String?.hasAnyIgnoreCase(keywords: Array<String>): Boolean {
+    if (this.isNullOrEmpty()) return false
+    return keywords.any { contains(it, ignoreCase = true) }
 }
 
 private fun String?.isMagnetLink(): Boolean =
     this?.trimStart()?.startsWith("magnet:", ignoreCase = true) == true
 
 fun Stream.isTurkishDubbed(): Boolean {
-    val hay = listOfNotNull(name, title, description).joinToString(" ").lowercase()
-    if (listOf("dublaj", "dublajl", "turkce dublaj", "t\u00fcrk\u00e7e dublaj", "turkish dub", "tr dub", "tr-dub").any { hay.contains(it) }) return true
+    if (name.hasAnyIgnoreCase(TURKISH_DUBBED_KEYWORDS) ||
+        title.hasAnyIgnoreCase(TURKISH_DUBBED_KEYWORDS) ||
+        description.hasAnyIgnoreCase(TURKISH_DUBBED_KEYWORDS)
+    ) return true
     val parsed = clientResolve?.stream?.raw?.parsed
-    val langs = parsed?.languages?.map { it.lowercase() }.orEmpty()
-    val audio = parsed?.audio?.map { it.lowercase() }.orEmpty()
-    val trLang = langs.any { it == "tr" || it == "tur" || it.startsWith("turk") || it.contains("t\u00fcrk") }
-    val audioDub = audio.any { it.contains("dub") || it.contains("dublaj") }
+    val trLang = parsed?.languages?.any { lang ->
+        val value = lang.trim()
+        value.equals("tr", ignoreCase = true) ||
+            value.equals("tur", ignoreCase = true) ||
+            value.startsWith("turk", ignoreCase = true) ||
+            value.contains("t\u00fcrk", ignoreCase = true)
+    } == true
+    val audioDub = parsed?.audio?.any { value ->
+        value.contains("dub", ignoreCase = true) || value.contains("dublaj", ignoreCase = true)
+    } == true
     return trLang && audioDub
 }
 
-fun Stream.isTurkishSubtitled(): Boolean {
-    val hay = listOfNotNull(name, title, description).joinToString(" ").lowercase()
-    return listOf("altyaz", "turkce altyazi", "t\u00fcrk\u00e7e altyaz", "turkish sub", "tr sub", "tr-sub", "tr altyaz").any { hay.contains(it) }
-}
+fun Stream.isTurkishSubtitled(): Boolean =
+    name.hasAnyIgnoreCase(TURKISH_SUBTITLE_KEYWORDS) ||
+        title.hasAnyIgnoreCase(TURKISH_SUBTITLE_KEYWORDS) ||
+        description.hasAnyIgnoreCase(TURKISH_SUBTITLE_KEYWORDS)
 
 fun Stream.turkishAudioLabel(): String? = when {
     isTurkishDubbed() -> "Dublajl\u0131"

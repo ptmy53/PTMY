@@ -43,6 +43,7 @@ import kotlinx.coroutines.sync.withPermit
 private const val TAG = "TmdbMetadataService"
 private const val TMDB_TRAILER_FALLBACK_LANGUAGE = "en-US"
 private const val TMDB_SEASON_REQUEST_CONCURRENCY = 4
+private const val TMDB_MAX_CAST_MEMBERS = 100
 private val YOUTUBE_VIDEO_ID_REGEX = Regex("^[a-zA-Z0-9_-]{11}$")
 private const val TMDB_TALK_GENRE_ID = 10767
 private val TALK_SHOW_HOST_CHARACTER_REGEX = Regex("\\b(co-?)?host(s|ess)?\\b", RegexOption.IGNORE_CASE)
@@ -115,7 +116,7 @@ class TmdbMetadataService @Inject constructor(
                                 aggregate?.let { mapAggregateCreditsToStandard(it) }
                             }
                             else -> tmdbApi.getMovieCredits(numericId, tmdbApiKeyProvider.getApiKey(), normalizedLanguage).body()
-                        }
+                        }?.let { it.copy(cast = it.cast?.take(TMDB_MAX_CAST_MEMBERS)) }
                     }
                     val imagesDeferred = async {
                         when (tmdbType) {
